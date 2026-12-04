@@ -75,7 +75,7 @@ namespace YukonRPLauncher
     /// </summary>
     public sealed class UpdaterEngine
     {
-        public const string CurrentLauncherVersion = "1.0.1";
+        public const string CurrentLauncherVersion = "1.0.2";
         private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
         private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
         private const string DefaultClientBranch = "main";
@@ -145,6 +145,34 @@ namespace YukonRPLauncher
         }
 
         /// <summary>
+        /// Downloads a small JSON file from GitHub with ZERO Fastly CDN lag by preferring the
+        /// GitHub Contents API (Accept: application/vnd.github.raw), falling back to raw.githubusercontent.com.
+        /// </summary>
+        private static string DownloadGitHubRawFile(string repo, string branch, string filePath, int timeoutMs)
+        {
+            string apiUrl = string.Format("https://api.github.com/repos/{0}/contents/{1}?ref={2}", repo, filePath, branch);
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(apiUrl);
+                req.UserAgent = "YukonRPLauncher/" + CurrentLauncherVersion;
+                req.Accept = "application/vnd.github.raw";
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.AllowAutoRedirect = true;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    return sr.ReadToEnd();
+                }
+            }
+            catch
+            {
+                string rawUrl = string.Format("https://raw.githubusercontent.com/{0}/{1}/{2}?t={3}", repo, branch, filePath, DateTime.UtcNow.Ticks);
+                return DownloadString(rawUrl, timeoutMs);
+            }
+        }
+
+        /// <summary>
         /// Refreshes servers.json from GitHub so server IP/port/status edits apply immediately without rebuilding the client.
         /// </summary>
         public Task<ServersConfigRoot> RefreshServersConfigAsync(ServersConfigRoot current)
@@ -153,10 +181,9 @@ namespace YukonRPLauncher
             {
                 string repo = (current != null && !string.IsNullOrWhiteSpace(current.launcherRepo))
                     ? current.launcherRepo : DefaultLauncherRepo;
-                string url = string.Format("https://raw.githubusercontent.com/{0}/main/servers.json?t={1}", repo, DateTime.UtcNow.Ticks);
                 try
                 {
-                    string body = DownloadString(url, 8000);
+                    string body = DownloadGitHubRawFile(repo, "main", "servers.json", 8000);
                     var remote = Json.Deserialize<ServersConfigRoot>(body);
                     if (remote != null && remote.servers != null && remote.servers.Count > 0)
                     {
@@ -179,12 +206,11 @@ namespace YukonRPLauncher
             {
                 string repo = (cfg != null && !string.IsNullOrWhiteSpace(cfg.launcherRepo))
                     ? cfg.launcherRepo : DefaultLauncherRepo;
-                string verUrl = string.Format("https://raw.githubusercontent.com/{0}/main/version.json?t={1}", repo, DateTime.UtcNow.Ticks);
 
                 try
                 {
                     Report(onProgress, "checking", "Перевірка оновлень лаунчера...", 0.08f);
-                    string json = DownloadString(verUrl, 8000);
+                    string json = DownloadGitHubRawFile(repo, "main", "version.json", 8000);
                     var info = Json.Deserialize<LauncherVersionInfo>(json);
                     if (info == null || string.IsNullOrWhiteSpace(info.version) || string.IsNullOrWhiteSpace(info.exeUrl))
                         return false;
@@ -245,7 +271,6 @@ namespace YukonRPLauncher
             {
                 string repo = (cfg != null && !string.IsNullOrWhiteSpace(cfg.clientRepo)) ? cfg.clientRepo : DefaultClientRepo;
                 string branch = (cfg != null && !string.IsNullOrWhiteSpace(cfg.clientBranch)) ? cfg.clientBranch : DefaultClientBranch;
-                string manifestUrl = string.Format("https://raw.githubusercontent.com/{0}/{1}/manifest.json?t={2}", repo, branch, DateTime.UtcNow.Ticks);
 
                 Directory.CreateDirectory(ClientDir);
                 Report(onProgress, "checking", "Завантаження списку файлів...", 0.02f);
@@ -253,7 +278,7 @@ namespace YukonRPLauncher
                 ClientManifest manifest;
                 try
                 {
-                    string mJson = DownloadString(manifestUrl, 20000);
+                    string mJson = DownloadGitHubRawFile(repo, branch, "manifest.json", 20000);
                     manifest = Json.Deserialize<ClientManifest>(mJson);
                 }
                 catch (Exception ex)

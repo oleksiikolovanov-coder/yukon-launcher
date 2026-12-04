@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.1",
+    "version":  "1.0.2",
     "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher.exe",
     "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher_Setup.exe",
-    "notes":  "Cache-bust SHA-256 retry and CEF cache protection"
+    "notes":  "Zero-delay GitHub API manifest/version fetch and Inno Setup wizard installer"
 }
