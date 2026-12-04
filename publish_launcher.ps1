@@ -38,8 +38,12 @@ git push origin main
 
 # 4. Create GitHub Release and upload YukonRPLauncher.exe + YukonRPLauncher_Setup.exe
 $tag = "v$Version"
-$exists = gh release view $tag --repo oleksiikolovanov-coder/yukon-launcher 2>$null
-if ($LASTEXITCODE -eq 0) {
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+gh release view $tag --repo oleksiikolovanov-coder/yukon-launcher 2>$null | Out-Null
+$hasRelease = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevEap
+if ($hasRelease) {
     gh release upload $tag "YukonRPLauncher.exe" "dist\YukonRPLauncher_Setup.exe" --clobber --repo oleksiikolovanov-coder/yukon-launcher
 } else {
     gh release create $tag "YukonRPLauncher.exe" "dist\YukonRPLauncher_Setup.exe" --title "YukonRP Launcher $tag" --notes $Notes --repo oleksiikolovanov-coder/yukon-launcher
