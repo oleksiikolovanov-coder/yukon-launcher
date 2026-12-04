@@ -75,7 +75,7 @@ namespace YukonRPLauncher
     /// </summary>
     public sealed class UpdaterEngine
     {
-        public const string CurrentLauncherVersion = "1.0.2";
+        public const string CurrentLauncherVersion = "1.0.3";
         private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
         private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
         private const string DefaultClientBranch = "main";
@@ -273,7 +273,7 @@ namespace YukonRPLauncher
                 string branch = (cfg != null && !string.IsNullOrWhiteSpace(cfg.clientBranch)) ? cfg.clientBranch : DefaultClientBranch;
 
                 Directory.CreateDirectory(ClientDir);
-                Report(onProgress, "checking", "Завантаження списку файлів...", 0.02f);
+                Report(onProgress, "checking", "Перевірка оновлень|Зачекайте...", 0.02f);
 
                 ClientManifest manifest;
                 try
@@ -281,15 +281,15 @@ namespace YukonRPLauncher
                     string mJson = DownloadGitHubRawFile(repo, branch, "manifest.json", 20000);
                     manifest = Json.Deserialize<ClientManifest>(mJson);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    Report(onProgress, "error", "Не вдалося отримати маніфест: " + ex.Message, 0f);
+                    Report(onProgress, "error", "Помилка оновлення|Немає зв'язку", 0f);
                     return false;
                 }
 
                 if (manifest == null || manifest.files == null || manifest.files.Count == 0)
                 {
-                    Report(onProgress, "error", "Маніфест клієнта порожній!", 0f);
+                    Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
                     return false;
                 }
 
@@ -311,7 +311,8 @@ namespace YukonRPLauncher
                     if ((i % 40) == 0 || i == totalFiles - 1)
                     {
                         float p = 0.05f + 0.15f * ((float)(i + 1) / totalFiles);
-                        Report(onProgress, "checking", string.Format("Перевірка файлів: {0}/{1}", i + 1, totalFiles), p);
+                        int checkPct = (int)(100f * (i + 1) / totalFiles);
+                        Report(onProgress, "checking", string.Format("Перевірка файлів|{0}%", checkPct), p);
                     }
 
                     string fullPath = Path.Combine(ClientDir, normRel.Replace('/', Path.DirectorySeparatorChar));
@@ -352,7 +353,7 @@ namespace YukonRPLauncher
                 }
 
                 // 2. Delete local files that were removed from the GitHub repository (protecting user settings/resources)
-                Report(onProgress, "cleaning", "Перевірка зайвих файлів...", 0.21f);
+                Report(onProgress, "cleaning", "Перевірка файлів|Оптимізація...", 0.21f);
                 int deletedCount = 0;
                 foreach (string existingFull in Directory.GetFiles(ClientDir, "*", SearchOption.AllDirectories))
                 {
@@ -404,8 +405,9 @@ namespace YukonRPLauncher
                             long curTotal = fileBaseOffset + fileBytes;
                             float frac = totalBytesToDownload > 0 ? Math.Min(1f, (float)curTotal / totalBytesToDownload) : 1f;
                             double mbps = sw.Elapsed.TotalSeconds > 0.25 ? (curTotal / (1024.0 * 1024.0)) / sw.Elapsed.TotalSeconds : 0.0;
-                            string msg = string.Format("Оновлення ({0}/{1}): {2} • {3:0.0} MB/s", i + 1, toDownload.Count, shortName, mbps);
-                            Report(onProgress, "downloading", msg, 0.22f + 0.76f * frac);
+                            float overall = 0.22f + 0.76f * frac;
+                            string msg = string.Format("Оновлення клієнта|{0}% • {1:0.0} MB/s", (int)(overall * 100f), mbps);
+                            Report(onProgress, "downloading", msg, overall);
                         }, ct);
 
                         // Verify SHA-256 before swapping into place; on mismatch retry once with cache-bust query
@@ -424,15 +426,16 @@ namespace YukonRPLauncher
                                     long curTotal = fileBaseOffset + fileBytes;
                                     float frac = totalBytesToDownload > 0 ? Math.Min(1f, (float)curTotal / totalBytesToDownload) : 1f;
                                     double mbps = sw.Elapsed.TotalSeconds > 0.25 ? (curTotal / (1024.0 * 1024.0)) / sw.Elapsed.TotalSeconds : 0.0;
-                                    string msg = string.Format("Повтор ({0}/{1}): {2} • {3:0.0} MB/s", i + 1, toDownload.Count, shortName, mbps);
-                                    Report(onProgress, "downloading", msg, 0.22f + 0.76f * frac);
+                                    float overall = 0.22f + 0.76f * frac;
+                                    string msg = string.Format("Оновлення клієнта|{0}% • {1:0.0} MB/s", (int)(overall * 100f), mbps);
+                                    Report(onProgress, "downloading", msg, overall);
                                 }, ct);
 
                                 gotSha = ComputeSha256(tmpPath);
                                 if (!string.Equals(gotSha, entry.sha256, StringComparison.OrdinalIgnoreCase))
                                 {
                                     try { File.Delete(tmpPath); } catch { }
-                                    Report(onProgress, "error", "Пошкоджено хеш файлу: " + shortName, 0f);
+                                    Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
                                     return false;
                                 }
                             }
@@ -454,18 +457,18 @@ namespace YukonRPLauncher
                         };
                         downloadedSoFar += Math.Max(0, entry.size);
                     }
-                    catch (Exception ex)
+                    catch (Exception)
                     {
                         try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-                        Report(onProgress, "error", "Помилка завантаження " + shortName + ": " + ex.Message, 0f);
+                        Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
                         return false;
                     }
                 }
 
                 SaveLocalCache(cachePath, cache);
                 string doneMsg = (toDownload.Count == 0 && deletedCount == 0)
-                    ? "Клієнт актуальний!"
-                    : string.Format("Оновлено {0} файлів (видалено {1})", toDownload.Count, deletedCount);
+                    ? "Клієнт готовий|Усі файли актуальні"
+                    : "Клієнт готовий|Оновлення завершено";
                 Report(onProgress, "ready", doneMsg, 1.0f);
                 return true;
             }, ct);

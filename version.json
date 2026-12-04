@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.2",
+    "version":  "1.0.3",
     "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher.exe",
     "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher_Setup.exe",
-    "notes":  "Zero-delay GitHub API manifest/version fetch and Inno Setup wizard installer"
+    "notes":  "Restore original glassmorphic online \u0026 status pills, clean 2-line status without filenames, strict text clipping"
 }

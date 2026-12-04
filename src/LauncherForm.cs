@@ -148,7 +148,7 @@ namespace YukonRPLauncher
         private bool _testServerOnline;
         private int _onlinePlayers;
         private int _maxPlayers = 32;
-        private string _liveStatusText = "Клієнт готовий до запуску";
+        private string _liveStatusText = "Клієнт готовий|Усі файли актуальні";
         private float _liveProgress01;
         private bool _isBusy;
         private CancellationTokenSource _syncCts;
@@ -461,8 +461,8 @@ namespace YukonRPLauncher
                 _liveProgress01 = 0f;
                 string clientExe = Path.Combine(_updater.ClientDir, "YukonRP.exe");
                 _liveStatusText = File.Exists(clientExe)
-                    ? "Клієнт готовий (v" + UpdaterEngine.CurrentLauncherVersion + ")"
-                    : "Натисніть «Грати» для встановлення YukonRP";
+                    ? "Клієнт готовий|Версія " + UpdaterEngine.CurrentLauncherVersion
+                    : "Потрібне оновлення|Натисніть «Грати»";
                 WakeAnimation();
             }
         }
@@ -679,7 +679,7 @@ namespace YukonRPLauncher
             _isBusy = true;
             _statusKey = "connecting";
             _liveProgress01 = 0.02f;
-            _liveStatusText = "Перевірка файлів клієнта...";
+            _liveStatusText = "Перевірка файлів|Зачекайте...";
             UpdatePlayButtonBounds();
             ShowToast("Синхронізація клієнта YukonRP...");
             WakeAnimation();
@@ -694,9 +694,9 @@ namespace YukonRPLauncher
             {
                 ok = false;
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                _liveStatusText = "Помилка: " + ex.Message;
+                _liveStatusText = "Помилка оновлення|Спробуйте ще раз";
                 ok = false;
             }
 
@@ -708,7 +708,7 @@ namespace YukonRPLauncher
 
             if (!ok)
             {
-                _statusKey = "ready";
+                _statusKey = "error";
                 ShowToast("Помилка оновлення клієнта. Спробуйте ще раз.");
                 WakeAnimation();
                 return;
@@ -717,8 +717,9 @@ namespace YukonRPLauncher
             string clientExe = Path.Combine(_updater.ClientDir, "YukonRP.exe");
             if (!File.Exists(clientExe))
             {
-                _liveStatusText = "Не знайдено Yukon\\YukonRP.exe";
-                ShowToast("Файл Yukon\\YukonRP.exe не знайдено!");
+                _statusKey = "error";
+                _liveStatusText = "Клієнт не знайдено|Перезапустіть оновлення";
+                ShowToast("Файл клієнта не знайдено!");
                 WakeAnimation();
                 return;
             }
@@ -731,7 +732,7 @@ namespace YukonRPLauncher
 
             _statusKey = "running";
             _liveProgress01 = 0f;
-            _liveStatusText = "У грі • " + srv.Name;
+            _liveStatusText = "У грі|" + srv.Name;
             ShowToast("Запуск " + srv.Name + " (" + srv.Ip + ":" + srv.Port + ")");
             WakeAnimation();
 
@@ -747,7 +748,8 @@ namespace YukonRPLauncher
             }
             catch (Exception ex)
             {
-                _liveStatusText = "Не вдалося запустити гру";
+                _statusKey = "error";
+                _liveStatusText = "Помилка запуску|Спробуйте ще раз";
                 ShowToast("Помилка запуску: " + ex.Message);
                 WakeAnimation();
             }
@@ -1082,72 +1084,139 @@ namespace YukonRPLauncher
 
         private void DrawOnlinePill(Graphics g)
         {
+            // Motivation: Restore the original glassmorphic pill_online artwork with soft drop shadow
+            // and clean 2-line alignment ("Зараз грають:" + users icon + live online count) with strict clipping.
             const int px = 114;
-            const int py = 28;
+            const int py = 24;
             const int pw = 148;
-            const int ph = 48;
+            const int ph = 52;
 
             var oldSmooth = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = CreateRoundedRect(px, py, pw, ph, 24))
-            using (var fill = new SolidBrush(Color.FromArgb(228, 17, 19, 26)))
-            using (var border = new Pen(Color.FromArgb(45, 255, 255, 255), 1f))
+
+            var pillBmp = GetAsset("pill_online");
+            if (pillBmp != null)
             {
-                g.FillPath(fill, path);
-                g.DrawPath(border, path);
+                // pill_online is 164x80 (includes 8px horizontal / 14px vertical shadow margin around 148x52 body)
+                g.DrawImageUnscaled(pillBmp, px - (pillBmp.Width - pw) / 2, py - (pillBmp.Height - ph) / 2);
+            }
+            else
+            {
+                using (var path = CreateRoundedRect(px, py, pw, ph, 26))
+                using (var fill = new SolidBrush(Color.FromArgb(232, 18, 20, 28)))
+                using (var border = new Pen(Color.FromArgb(40, 255, 255, 255), 1f))
+                {
+                    g.FillPath(fill, path);
+                    g.DrawPath(border, path);
+                }
             }
 
-            // Live status indicator dot (green when MTA server responds, amber while querying, gray if offline)
+            // Subtle live dot neatly placed on top-right so it never crowds the users icon
             Color dotCol = !_onlineQueryDone ? Color.FromArgb(250, 204, 21) : (_testServerOnline ? Color.FromArgb(52, 211, 153) : Color.FromArgb(148, 163, 184));
             using (var dotBrush = new SolidBrush(dotCol))
-                g.FillEllipse(dotBrush, px + 16, py + 29, 7, 7);
+                g.FillEllipse(dotBrush, px + pw - 22, py + 12, 6, 6);
 
-            using (var lblBrush = new SolidBrush(Color.FromArgb(165, 175, 195)))
-                g.DrawString("Зараз грають:", _fontSmallMuted, lblBrush, px + 18, py + 8);
+            using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                using (var lblBrush = new SolidBrush(Color.FromArgb(162, 170, 188)))
+                    g.DrawString("Зараз грають:", _fontSmallMuted, lblBrush, new RectangleF(px + 20, py + 8, pw - 44, 16), fmt);
 
-            string onlineTxt = !_onlineQueryDone ? "..." : (_testServerOnline ? (_onlinePlayers + "/" + _maxPlayers) : "Offline");
-            DrawFast(g, "icon_users", px + 28, py + 25);
-            using (var valBrush = new SolidBrush(Color.White))
-                g.DrawString(onlineTxt, _fontPillValue, valBrush, px + 46, py + 22);
+                string onlineTxt = !_onlineQueryDone ? "..." : (_testServerOnline ? (_onlinePlayers + "/" + _maxPlayers) : "Offline");
+                DrawFast(g, "icon_users", px + 20, py + 27);
+                using (var valBrush = new SolidBrush(Color.White))
+                    g.DrawString(onlineTxt, _fontPillValue, valBrush, new RectangleF(px + 40, py + 23, pw - 54, 22), fmt);
+            }
 
             g.SmoothingMode = oldSmooth;
         }
 
         private void DrawStatusPill(Graphics g)
         {
+            // Motivation: Restore the original glassmorphic pill_status layout (cloud icon left,
+            // clean 2-line Title/Subtitle with strict EllipsisCharacter clipping, emerald check or spinner right)
+            // so filenames and long error strings never overflow the pill.
             const int sx = 430;
-            const int sy = 28;
-            const int sw = 385;
-            const int sh = 48;
+            const int sy = 24;
+            const int sw = 244;
+            const int sh = 52;
 
             var oldSmooth = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = CreateRoundedRect(sx, sy, sw, sh, 24))
-            using (var fill = new SolidBrush(Color.FromArgb(228, 17, 19, 26)))
-            using (var border = new Pen(Color.FromArgb(48, 141, 126, 247), 1f))
-            {
-                g.FillPath(fill, path);
-                g.DrawPath(border, path);
 
-                // Smooth progress bar along the bottom inside the top status pill
-                if (_liveProgress01 > 0.005f)
+            var pillBmp = GetAsset("pill_status");
+            if (pillBmp != null)
+            {
+                g.DrawImageUnscaled(pillBmp, sx - (pillBmp.Width - sw) / 2, sy - (pillBmp.Height - sh) / 2);
+            }
+            else
+            {
+                using (var path = CreateRoundedRect(sx, sy, sw, sh, 26))
+                using (var fill = new SolidBrush(Color.FromArgb(232, 18, 20, 28)))
+                using (var border = new Pen(Color.FromArgb(42, 255, 255, 255), 1f))
+                {
+                    g.FillPath(fill, path);
+                    g.DrawPath(border, path);
+                }
+            }
+
+            // Smooth clipped progress bar along the bottom edge ONLY while actively checking/downloading
+            if (_isBusy && _liveProgress01 > 0.005f)
+            {
+                using (var clipPath = CreateRoundedRect(sx + 2, sy + 2, sw - 4, sh - 4, 24))
                 {
                     var state = g.Save();
-                    g.SetClip(path);
-                    int barW = Math.Max(6, (int)(sw * Math.Min(1f, _liveProgress01)));
+                    g.SetClip(clipPath);
+                    int barW = Math.Max(8, (int)((sw - 4) * Math.Min(1f, _liveProgress01)));
                     using (var barBrush = new LinearGradientBrush(
-                        new Rectangle(sx, sy + sh - 5, sw, 5),
+                        new Rectangle(sx + 2, sy + sh - 5, sw - 4, 4),
                         Color.FromArgb(124, 107, 242),
                         Color.FromArgb(192, 132, 252),
                         LinearGradientMode.Horizontal))
                     {
-                        g.FillRectangle(barBrush, sx, sy + sh - 4, barW, 4);
+                        g.FillRectangle(barBrush, sx + 2, sy + sh - 5, barW, 3);
                     }
                     g.Restore(state);
                 }
             }
 
-            // Left status icon / spinner
+            // Left icon (cloud download icon matching the original pill design)
+            DrawFast(g, "icon_cloud_dl", sx + 18, sy + 18);
+
+            // Split "Title|Subtitle" cleanly so text always stays concise and never overflows
+            string raw = _liveStatusText ?? "Клієнт готовий|Усі файли актуальні";
+            string title = raw;
+            string subtitle = string.Empty;
+            int sep = raw.IndexOf('|');
+            if (sep >= 0)
+            {
+                title = raw.Substring(0, sep).Trim();
+                subtitle = raw.Substring(sep + 1).Trim();
+            }
+            else if (_isBusy && _liveProgress01 > 0.01f)
+            {
+                subtitle = string.Format("{0}%", (int)(_liveProgress01 * 100f));
+            }
+
+            const int textX = sx + 44;
+            const int textW = sw - 84; // generous right padding before check/spinner icon
+            using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                if (string.IsNullOrEmpty(subtitle))
+                {
+                    fmt.LineAlignment = StringAlignment.Center;
+                    using (var titleBrush = new SolidBrush(Color.FromArgb(244, 246, 255)))
+                        g.DrawString(title, _fontStatus, titleBrush, new RectangleF(textX, sy, textW, sh - 2), fmt);
+                }
+                else
+                {
+                    using (var titleBrush = new SolidBrush(Color.FromArgb(244, 246, 255)))
+                        g.DrawString(title, _fontStatus, titleBrush, new RectangleF(textX, sy + 9, textW, 18), fmt);
+                    using (var subBrush = new SolidBrush(Color.FromArgb(156, 164, 184)))
+                        g.DrawString(subtitle, _fontSmallMuted, subBrush, new RectangleF(textX, sy + 28, textW, 16), fmt);
+                }
+            }
+
+            // Right status indicator: rotating spinner when busy, emerald checkmark when ready/running
             if (_isBusy || _isConnecting)
             {
                 var spinBmp = GetAsset("spinner_arc");
@@ -1155,24 +1224,20 @@ namespace YukonRPLauncher
                 {
                     var state = g.Save();
                     g.InterpolationMode = InterpolationMode.Bilinear;
-                    g.TranslateTransform(sx + 24, sy + 24);
+                    g.TranslateTransform(sx + sw - 24, sy + sh / 2);
                     g.RotateTransform(_spinnerAngle);
-                    g.DrawImageUnscaled(spinBmp, -10, -10);
+                    g.DrawImageUnscaled(spinBmp, -spinBmp.Width / 2, -spinBmp.Height / 2);
                     g.Restore(state);
                 }
             }
+            else if (_statusKey == "error")
+            {
+                using (var errBrush = new SolidBrush(Color.FromArgb(248, 113, 113)))
+                    g.FillEllipse(errBrush, sx + sw - 28, sy + (sh - 9) / 2, 9, 9);
+            }
             else
             {
-                using (var dotBrush = new SolidBrush(_statusKey == "running" ? Color.FromArgb(52, 211, 153) : Color.FromArgb(141, 126, 247)))
-                    g.FillEllipse(dotBrush, sx + 19, sy + 19, 10, 10);
-            }
-
-            string pct = (_isBusy && _liveProgress01 > 0.01f) ? string.Format(" {0}%", (int)(_liveProgress01 * 100f)) : string.Empty;
-            string line = (_liveStatusText ?? "Готово") + pct;
-            using (var txtBrush = new SolidBrush(Color.FromArgb(240, 244, 255)))
-            using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-            {
-                g.DrawString(line, _fontStatus, txtBrush, new RectangleF(sx + 42, sy, sw - 56, sh - 2), fmt);
+                DrawFast(g, "icon_check_emerald", sx + sw - 34, sy + (sh - 20) / 2);
             }
 
             g.SmoothingMode = oldSmooth;
