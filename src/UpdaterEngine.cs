@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -75,7 +75,7 @@ namespace YukonRPLauncher
     /// </summary>
     public sealed class UpdaterEngine
     {
-        public const string CurrentLauncherVersion = "1.0.0";
+        public const string CurrentLauncherVersion = "1.0.1";
         private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
         private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
         private const string DefaultClientBranch = "main";
@@ -88,7 +88,9 @@ namespace YukonRPLauncher
             "gta_sa.set",
             "mta/config/coreconfig.xml",
             "mta/logs/",
+            "mta/mta/logs/",
             "mta/dumps/",
+            "mta/cef/cache/",
             "mods/deathmatch/resources/",
             "screenshots/",
             ".yukon_sync_cache.json"
@@ -381,15 +383,33 @@ namespace YukonRPLauncher
                             Report(onProgress, "downloading", msg, 0.22f + 0.76f * frac);
                         }, ct);
 
-                        // Verify SHA-256 before swapping into place
+                        // Verify SHA-256 before swapping into place; on mismatch retry once with cache-bust query
                         if (!string.IsNullOrEmpty(entry.sha256))
                         {
                             string gotSha = ComputeSha256(tmpPath);
                             if (!string.Equals(gotSha, entry.sha256, StringComparison.OrdinalIgnoreCase))
                             {
-                                try { File.Delete(tmpPath); } catch { }
-                                Report(onProgress, "error", "Пошкоджено хеш файлу: " + shortName, 0f);
-                                return false;
+                                var bustedUrls = new List<string>(partUrls.Count);
+                                long bust = DateTime.UtcNow.Ticks;
+                                for (int u = 0; u < partUrls.Count; u++)
+                                    bustedUrls.Add(partUrls[u] + (partUrls[u].Contains("?") ? "&t=" : "?t=") + bust);
+
+                                DownloadMultipartWithRetries(bustedUrls, tmpPath, (fileBytes) =>
+                                {
+                                    long curTotal = fileBaseOffset + fileBytes;
+                                    float frac = totalBytesToDownload > 0 ? Math.Min(1f, (float)curTotal / totalBytesToDownload) : 1f;
+                                    double mbps = sw.Elapsed.TotalSeconds > 0.25 ? (curTotal / (1024.0 * 1024.0)) / sw.Elapsed.TotalSeconds : 0.0;
+                                    string msg = string.Format("Повтор ({0}/{1}): {2} • {3:0.0} MB/s", i + 1, toDownload.Count, shortName, mbps);
+                                    Report(onProgress, "downloading", msg, 0.22f + 0.76f * frac);
+                                }, ct);
+
+                                gotSha = ComputeSha256(tmpPath);
+                                if (!string.Equals(gotSha, entry.sha256, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    try { File.Delete(tmpPath); } catch { }
+                                    Report(onProgress, "error", "Пошкоджено хеш файлу: " + shortName, 0f);
+                                    return false;
+                                }
                             }
                         }
 
