@@ -1084,12 +1084,12 @@ namespace YukonRPLauncher
 
         private void DrawOnlinePill(Graphics g)
         {
-            // Motivation: Restore the original glassmorphic pill_online artwork with soft drop shadow
-            // and clean 2-line alignment ("Зараз грають:" + users icon + live online count) with strict clipping.
+            // Motivation: Align pill_online's solid body (132x48 inside 164x80 PNG at offset x=16, y=12)
+            // pixel-exact to [px..px+pw] x [py..py+ph] so text, icon_users, and live dot sit dead-center.
             const int px = 114;
-            const int py = 24;
-            const int pw = 148;
-            const int ph = 52;
+            const int py = 28;
+            const int pw = 132;
+            const int ph = 48;
 
             var oldSmooth = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1097,12 +1097,11 @@ namespace YukonRPLauncher
             var pillBmp = GetAsset("pill_online");
             if (pillBmp != null)
             {
-                // pill_online is 164x80 (includes 8px horizontal / 14px vertical shadow margin around 148x52 body)
-                g.DrawImageUnscaled(pillBmp, px - (pillBmp.Width - pw) / 2, py - (pillBmp.Height - ph) / 2);
+                g.DrawImageUnscaled(pillBmp, px - 16, py - 12);
             }
             else
             {
-                using (var path = CreateRoundedRect(px, py, pw, ph, 26))
+                using (var path = CreateRoundedRect(px, py, pw, ph, 24))
                 using (var fill = new SolidBrush(Color.FromArgb(232, 18, 20, 28)))
                 using (var border = new Pen(Color.FromArgb(40, 255, 255, 255), 1f))
                 {
@@ -1111,20 +1110,21 @@ namespace YukonRPLauncher
                 }
             }
 
-            // Subtle live dot neatly placed on top-right so it never crowds the users icon
+            // Subtle live status dot aligned with the top label inside the right margin
             Color dotCol = !_onlineQueryDone ? Color.FromArgb(250, 204, 21) : (_testServerOnline ? Color.FromArgb(52, 211, 153) : Color.FromArgb(148, 163, 184));
             using (var dotBrush = new SolidBrush(dotCol))
-                g.FillEllipse(dotBrush, px + pw - 22, py + 12, 6, 6);
+                g.FillEllipse(dotBrush, px + pw - 22, py + 11, 6, 6);
 
             using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             {
                 using (var lblBrush = new SolidBrush(Color.FromArgb(162, 170, 188)))
-                    g.DrawString("Зараз грають:", _fontSmallMuted, lblBrush, new RectangleF(px + 20, py + 8, pw - 44, 16), fmt);
+                    g.DrawString("Зараз грають:", _fontSmallMuted, lblBrush, new RectangleF(px + 18, py + 7, pw - 42, 15), fmt);
 
                 string onlineTxt = !_onlineQueryDone ? "..." : (_testServerOnline ? (_onlinePlayers + "/" + _maxPlayers) : "Offline");
-                DrawFast(g, "icon_users", px + 20, py + 27);
+                // icon_users visual center is at y=6.75 inside 14x14 -> py+25 aligns dead-center with 11.2pt bold text at py+22
+                DrawFast(g, "icon_users", px + 18, py + 25);
                 using (var valBrush = new SolidBrush(Color.White))
-                    g.DrawString(onlineTxt, _fontPillValue, valBrush, new RectangleF(px + 40, py + 23, pw - 54, 22), fmt);
+                    g.DrawString(onlineTxt, _fontPillValue, valBrush, new RectangleF(px + 37, py + 22, pw - 48, 20), fmt);
             }
 
             g.SmoothingMode = oldSmooth;
@@ -1132,13 +1132,12 @@ namespace YukonRPLauncher
 
         private void DrawStatusPill(Graphics g)
         {
-            // Motivation: Restore the original glassmorphic pill_status layout (cloud icon left,
-            // clean 2-line Title/Subtitle with strict EllipsisCharacter clipping, emerald check or spinner right)
-            // so filenames and long error strings never overflow the pill.
+            // Motivation: Align pill_status's solid body (228x48 inside 260x80 PNG at offset x=16, y=12)
+            // pixel-exact to [sx..sx+sw] x [sy..sy+sh] so cloud icon, 2-line text, and check/spinner are dead-center.
             const int sx = 430;
-            const int sy = 24;
-            const int sw = 244;
-            const int sh = 52;
+            const int sy = 28;
+            const int sw = 228;
+            const int sh = 48;
 
             var oldSmooth = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1146,11 +1145,11 @@ namespace YukonRPLauncher
             var pillBmp = GetAsset("pill_status");
             if (pillBmp != null)
             {
-                g.DrawImageUnscaled(pillBmp, sx - (pillBmp.Width - sw) / 2, sy - (pillBmp.Height - sh) / 2);
+                g.DrawImageUnscaled(pillBmp, sx - 16, sy - 12);
             }
             else
             {
-                using (var path = CreateRoundedRect(sx, sy, sw, sh, 26))
+                using (var path = CreateRoundedRect(sx, sy, sw, sh, 24))
                 using (var fill = new SolidBrush(Color.FromArgb(232, 18, 20, 28)))
                 using (var border = new Pen(Color.FromArgb(42, 255, 255, 255), 1f))
                 {
@@ -1162,24 +1161,24 @@ namespace YukonRPLauncher
             // Smooth clipped progress bar along the bottom edge ONLY while actively checking/downloading
             if (_isBusy && _liveProgress01 > 0.005f)
             {
-                using (var clipPath = CreateRoundedRect(sx + 2, sy + 2, sw - 4, sh - 4, 24))
+                using (var clipPath = CreateRoundedRect(sx, sy, sw, sh, 24))
                 {
                     var state = g.Save();
                     g.SetClip(clipPath);
-                    int barW = Math.Max(8, (int)((sw - 4) * Math.Min(1f, _liveProgress01)));
+                    int barW = Math.Max(8, (int)(sw * Math.Min(1f, _liveProgress01)));
                     using (var barBrush = new LinearGradientBrush(
-                        new Rectangle(sx + 2, sy + sh - 5, sw - 4, 4),
+                        new Rectangle(sx, sy + sh - 3, sw, 3),
                         Color.FromArgb(124, 107, 242),
                         Color.FromArgb(192, 132, 252),
                         LinearGradientMode.Horizontal))
                     {
-                        g.FillRectangle(barBrush, sx + 2, sy + sh - 5, barW, 3);
+                        g.FillRectangle(barBrush, sx, sy + sh - 3, barW, 3);
                     }
                     g.Restore(state);
                 }
             }
 
-            // Left icon (cloud download icon matching the original pill design)
+            // Left cloud icon: solid pixels are y=[1..11] (visual center y=6) -> sy+24-6 = sy+18 centers vertically in 48px pill
             DrawFast(g, "icon_cloud_dl", sx + 18, sy + 18);
 
             // Split "Title|Subtitle" cleanly so text always stays concise and never overflows
@@ -1197,26 +1196,26 @@ namespace YukonRPLauncher
                 subtitle = string.Format("{0}%", (int)(_liveProgress01 * 100f));
             }
 
-            const int textX = sx + 44;
-            const int textW = sw - 84; // generous right padding before check/spinner icon
+            const int textX = sx + 42;
+            const int textW = sw - 78;
             using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             {
                 if (string.IsNullOrEmpty(subtitle))
                 {
                     fmt.LineAlignment = StringAlignment.Center;
                     using (var titleBrush = new SolidBrush(Color.FromArgb(244, 246, 255)))
-                        g.DrawString(title, _fontStatus, titleBrush, new RectangleF(textX, sy, textW, sh - 2), fmt);
+                        g.DrawString(title, _fontStatus, titleBrush, new RectangleF(textX, sy, textW, sh), fmt);
                 }
                 else
                 {
                     using (var titleBrush = new SolidBrush(Color.FromArgb(244, 246, 255)))
-                        g.DrawString(title, _fontStatus, titleBrush, new RectangleF(textX, sy + 9, textW, 18), fmt);
+                        g.DrawString(title, _fontStatus, titleBrush, new RectangleF(textX, sy + 8, textW, 17), fmt);
                     using (var subBrush = new SolidBrush(Color.FromArgb(156, 164, 184)))
-                        g.DrawString(subtitle, _fontSmallMuted, subBrush, new RectangleF(textX, sy + 28, textW, 16), fmt);
+                        g.DrawString(subtitle, _fontSmallMuted, subBrush, new RectangleF(textX, sy + 26, textW, 15), fmt);
                 }
             }
 
-            // Right status indicator: rotating spinner when busy, emerald checkmark when ready/running
+            // Right status indicator: centered at y = sy + 24 (icon_check_emerald visual center is y=10 -> sy+14)
             if (_isBusy || _isConnecting)
             {
                 var spinBmp = GetAsset("spinner_arc");
@@ -1224,7 +1223,7 @@ namespace YukonRPLauncher
                 {
                     var state = g.Save();
                     g.InterpolationMode = InterpolationMode.Bilinear;
-                    g.TranslateTransform(sx + sw - 24, sy + sh / 2);
+                    g.TranslateTransform(sx + sw - 24, sy + 24);
                     g.RotateTransform(_spinnerAngle);
                     g.DrawImageUnscaled(spinBmp, -spinBmp.Width / 2, -spinBmp.Height / 2);
                     g.Restore(state);
@@ -1233,11 +1232,11 @@ namespace YukonRPLauncher
             else if (_statusKey == "error")
             {
                 using (var errBrush = new SolidBrush(Color.FromArgb(248, 113, 113)))
-                    g.FillEllipse(errBrush, sx + sw - 28, sy + (sh - 9) / 2, 9, 9);
+                    g.FillEllipse(errBrush, sx + sw - 28, sy + 20, 8, 8);
             }
             else
             {
-                DrawFast(g, "icon_check_emerald", sx + sw - 34, sy + (sh - 20) / 2);
+                DrawFast(g, "icon_check_emerald", sx + sw - 34, sy + 14);
             }
 
             g.SmoothingMode = oldSmooth;

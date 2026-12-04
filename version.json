@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.3",
+    "version":  "1.0.4",
     "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher.exe",
     "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher_Setup.exe",
-    "notes":  "Restore original glassmorphic online \u0026 status pills, clean 2-line status without filenames, strict text clipping"
+    "notes":  "Pixel-exact vertical and horizontal centering for online \u0026 status pills"
 }
