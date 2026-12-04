@@ -1,0 +1,5 @@
+dist/_stage/
+dist/launcher_payload.zip
+*.new
+*.tmp
+Yukon/

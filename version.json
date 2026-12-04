@@ -1,0 +1,6 @@
+{
+  "version": "1.0.0",
+  "exeUrl": "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher.exe",
+  "setupUrl": "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher_Setup.exe",
+  "notes": "Initial GitHub release with live MTA online counter, GTA SA icon, and delta-sync client updater."
+}

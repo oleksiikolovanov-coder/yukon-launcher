@@ -1,0 +1,49 @@
+{
+  "launcherRepo": "oleksiikolovanov-coder/yukon-launcher",
+  "clientRepo": "oleksiikolovanov-coder/yukon-client",
+  "clientBranch": "main",
+  "servers": [
+    {
+      "id": "test",
+      "name": "YukonRP TEST",
+      "ip": "79.108.161.23",
+      "port": 22003,
+      "open": true
+    },
+    {
+      "id": "s1",
+      "name": "Server 01",
+      "ip": "",
+      "port": 22003,
+      "open": false
+    },
+    {
+      "id": "s2",
+      "name": "Server 02",
+      "ip": "",
+      "port": 22003,
+      "open": false
+    },
+    {
+      "id": "s3",
+      "name": "Server 03",
+      "ip": "",
+      "port": 22003,
+      "open": false
+    },
+    {
+      "id": "s4",
+      "name": "Server 04",
+      "ip": "",
+      "port": 22003,
+      "open": false
+    },
+    {
+      "id": "s5",
+      "name": "Server 05",
+      "ip": "",
+      "port": 22003,
+      "open": false
+    }
+  ]
+}

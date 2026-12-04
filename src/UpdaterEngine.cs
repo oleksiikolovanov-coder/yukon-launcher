@@ -1,0 +1,564 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace YukonRPLauncher
+{
+    public sealed class ServerConfigEntry
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string ip { get; set; }
+        public int port { get; set; }
+        public bool open { get; set; }
+    }
+
+    public sealed class ServersConfigRoot
+    {
+        public string launcherRepo { get; set; }
+        public string clientRepo { get; set; }
+        public string clientBranch { get; set; }
+        public List<ServerConfigEntry> servers { get; set; }
+    }
+
+    public sealed class LauncherVersionInfo
+    {
+        public string version { get; set; }
+        public string exeUrl { get; set; }
+        public string setupUrl { get; set; }
+        public string notes { get; set; }
+    }
+
+    public sealed class ClientFileEntry
+    {
+        public string path { get; set; }
+        public long size { get; set; }
+        public string sha256 { get; set; }
+        public string url { get; set; }
+        public List<string> urls { get; set; }
+    }
+
+    public sealed class ClientManifest
+    {
+        public string version { get; set; }
+        public string updatedAt { get; set; }
+        public List<ClientFileEntry> files { get; set; }
+    }
+
+    public sealed class LocalCacheEntry
+    {
+        public long size { get; set; }
+        public long ticks { get; set; }
+        public string sha256 { get; set; }
+    }
+
+    public sealed class SyncProgress
+    {
+        public string Stage;        // "checking", "downloading", "cleaning", "ready", "error"
+        public string Message;      // Short Ukrainian status shown in top status pill
+        public float Progress01;    // 0..1 progress bar fill
+    }
+
+    /// <summary>
+    /// Handles both Launcher self-updates from GitHub and incremental delta-sync of the
+    /// YukonRP MTA client into &lt;LauncherDir&gt;\Yukon\:
+    /// - Downloads only added or modified files (supports multi-part chunks for &gt;1.5 GB .IMG files)
+    /// - Verifies SHA-256 integrity with atomic temp-file swap (never leaves corrupted half-files)
+    /// - Deletes local files removed from manifest while protecting player settings &amp; resource cache
+    /// </summary>
+    public sealed class UpdaterEngine
+    {
+        public const string CurrentLauncherVersion = "1.0.0";
+        private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
+        private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
+        private const string DefaultClientBranch = "main";
+
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+
+        // Protected player-local paths inside Yukon\ that delta-delete must NEVER remove
+        private static readonly string[] ProtectedPrefixes = new[]
+        {
+            "gta_sa.set",
+            "mta/config/coreconfig.xml",
+            "mta/logs/",
+            "mta/dumps/",
+            "mods/deathmatch/resources/",
+            "screenshots/",
+            ".yukon_sync_cache.json"
+        };
+
+        private readonly string _launcherDir;
+        public string ClientDir { get { return Path.Combine(_launcherDir, "Yukon"); } }
+
+        static UpdaterEngine()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)3072;
+                ServicePointManager.DefaultConnectionLimit = 16;
+            }
+            catch { }
+        }
+
+        public UpdaterEngine(string launcherDir)
+        {
+            _launcherDir = launcherDir;
+        }
+
+        public ServersConfigRoot LoadLocalServersConfig()
+        {
+            string localPath = Path.Combine(_launcherDir, "servers.json");
+            if (File.Exists(localPath))
+            {
+                try
+                {
+                    var cfg = Json.Deserialize<ServersConfigRoot>(File.ReadAllText(localPath, Encoding.UTF8));
+                    if (cfg != null && cfg.servers != null && cfg.servers.Count > 0)
+                        return cfg;
+                }
+                catch { }
+            }
+            return new ServersConfigRoot
+            {
+                launcherRepo = DefaultLauncherRepo,
+                clientRepo = DefaultClientRepo,
+                clientBranch = DefaultClientBranch,
+                servers = new List<ServerConfigEntry>
+                {
+                    new ServerConfigEntry { id = "test", name = "YukonRP TEST", ip = "79.108.161.23", port = 22003, open = true },
+                    new ServerConfigEntry { id = "s1", name = "Server 01", ip = "", port = 22003, open = false },
+                    new ServerConfigEntry { id = "s2", name = "Server 02", ip = "", port = 22003, open = false },
+                    new ServerConfigEntry { id = "s3", name = "Server 03", ip = "", port = 22003, open = false },
+                    new ServerConfigEntry { id = "s4", name = "Server 04", ip = "", port = 22003, open = false },
+                    new ServerConfigEntry { id = "s5", name = "Server 05", ip = "", port = 22003, open = false }
+                }
+            };
+        }
+
+        /// <summary>
+        /// Refreshes servers.json from GitHub so server IP/port/status edits apply immediately without rebuilding the client.
+        /// </summary>
+        public Task<ServersConfigRoot> RefreshServersConfigAsync(ServersConfigRoot current)
+        {
+            return Task.Run(() =>
+            {
+                string repo = (current != null && !string.IsNullOrWhiteSpace(current.launcherRepo))
+                    ? current.launcherRepo : DefaultLauncherRepo;
+                string url = string.Format("https://raw.githubusercontent.com/{0}/main/servers.json?t={1}", repo, DateTime.UtcNow.Ticks);
+                try
+                {
+                    string body = DownloadString(url, 8000);
+                    var remote = Json.Deserialize<ServersConfigRoot>(body);
+                    if (remote != null && remote.servers != null && remote.servers.Count > 0)
+                    {
+                        try { File.WriteAllText(Path.Combine(_launcherDir, "servers.json"), body, Encoding.UTF8); } catch { }
+                        return remote;
+                    }
+                }
+                catch { }
+                return current;
+            });
+        }
+
+        /// <summary>
+        /// Checks GitHub version.json; if a newer launcher version exists, downloads YukonRPLauncher.exe
+        /// and performs a clean self-swap restart. Returns true if an update restart was triggered.
+        /// </summary>
+        public Task<bool> CheckAndSelfUpdateLauncherAsync(ServersConfigRoot cfg, Action<SyncProgress> onProgress)
+        {
+            return Task.Run(() =>
+            {
+                string repo = (cfg != null && !string.IsNullOrWhiteSpace(cfg.launcherRepo))
+                    ? cfg.launcherRepo : DefaultLauncherRepo;
+                string verUrl = string.Format("https://raw.githubusercontent.com/{0}/main/version.json?t={1}", repo, DateTime.UtcNow.Ticks);
+
+                try
+                {
+                    Report(onProgress, "checking", "Перевірка оновлень лаунчера...", 0.08f);
+                    string json = DownloadString(verUrl, 8000);
+                    var info = Json.Deserialize<LauncherVersionInfo>(json);
+                    if (info == null || string.IsNullOrWhiteSpace(info.version) || string.IsNullOrWhiteSpace(info.exeUrl))
+                        return false;
+
+                    Version curV, remV;
+                    if (!Version.TryParse(CurrentLauncherVersion, out curV) || !Version.TryParse(info.version, out remV))
+                        return false;
+
+                    if (remV <= curV)
+                        return false;
+
+                    Report(onProgress, "downloading", "Оновлення лаунчера v" + info.version + "...", 0.35f);
+                    string curExe = Process.GetCurrentProcess().MainModule.FileName;
+                    string newExe = curExe + ".new";
+                    DownloadFileWithRetries(info.exeUrl, newExe, null, CancellationToken.None);
+
+                    if (!File.Exists(newExe) || new FileInfo(newExe).Length < 10000)
+                        return false;
+
+                    Report(onProgress, "downloading", "Перезапуск лаунчера...", 1.0f);
+                    string batPath = Path.Combine(Path.GetTempPath(), "yukon_launcher_update.cmd");
+                    int pid = Process.GetCurrentProcess().Id;
+                    string bat =
+                        "@echo off\r\n" +
+                        ":wait\r\n" +
+                        "tasklist /FI \"PID eq " + pid + "\" 2>NUL | find /I \"" + pid + "\" >NUL\r\n" +
+                        "if not errorlevel 1 (\r\n" +
+                        "  timeout /t 1 /nobreak >NUL\r\n" +
+                        "  goto wait\r\n" +
+                        ")\r\n" +
+                        "move /Y \"" + newExe + "\" \"" + curExe + "\" >NUL\r\n" +
+                        "start \"\" \"" + curExe + "\"\r\n" +
+                        "del \"%~f0\"\r\n";
+                    File.WriteAllText(batPath, bat, Encoding.Default);
+
+                    Process.Start(new ProcessStartInfo("cmd.exe", "/C \"" + batPath + "\"")
+                    {
+                        CreateNoWindow = true,
+                        UseShellExecute = false,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            });
+        }
+
+        /// <summary>
+        /// Synchronizes &lt;LauncherDir&gt;\Yukon\ with the GitHub client manifest.json.
+        /// Downloads only missing/changed files, removes deleted files, and verifies SHA-256.
+        /// </summary>
+        public Task<bool> SyncClientAsync(ServersConfigRoot cfg, Action<SyncProgress> onProgress, CancellationToken ct)
+        {
+            return Task.Run(() =>
+            {
+                string repo = (cfg != null && !string.IsNullOrWhiteSpace(cfg.clientRepo)) ? cfg.clientRepo : DefaultClientRepo;
+                string branch = (cfg != null && !string.IsNullOrWhiteSpace(cfg.clientBranch)) ? cfg.clientBranch : DefaultClientBranch;
+                string manifestUrl = string.Format("https://raw.githubusercontent.com/{0}/{1}/manifest.json?t={2}", repo, branch, DateTime.UtcNow.Ticks);
+
+                Directory.CreateDirectory(ClientDir);
+                Report(onProgress, "checking", "Завантаження списку файлів...", 0.02f);
+
+                ClientManifest manifest;
+                try
+                {
+                    string mJson = DownloadString(manifestUrl, 20000);
+                    manifest = Json.Deserialize<ClientManifest>(mJson);
+                }
+                catch (Exception ex)
+                {
+                    Report(onProgress, "error", "Не вдалося отримати маніфест: " + ex.Message, 0f);
+                    return false;
+                }
+
+                if (manifest == null || manifest.files == null || manifest.files.Count == 0)
+                {
+                    Report(onProgress, "error", "Маніфест клієнта порожній!", 0f);
+                    return false;
+                }
+
+                // 1. Load fast local hash cache so unchanged files verify instantaneously
+                string cachePath = Path.Combine(ClientDir, ".yukon_sync_cache.json");
+                var cache = LoadLocalCache(cachePath);
+                var manifestSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var toDownload = new List<ClientFileEntry>();
+                long totalBytesToDownload = 0;
+
+                int totalFiles = manifest.files.Count;
+                for (int i = 0; i < totalFiles; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var entry = manifest.files[i];
+                    string normRel = NormalizeRel(entry.path);
+                    manifestSet.Add(normRel);
+
+                    if ((i % 40) == 0 || i == totalFiles - 1)
+                    {
+                        float p = 0.05f + 0.15f * ((float)(i + 1) / totalFiles);
+                        Report(onProgress, "checking", string.Format("Перевірка файлів: {0}/{1}", i + 1, totalFiles), p);
+                    }
+
+                    string fullPath = Path.Combine(ClientDir, normRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(fullPath))
+                    {
+                        toDownload.Add(entry);
+                        totalBytesToDownload += Math.Max(0, entry.size);
+                        continue;
+                    }
+
+                    var fi = new FileInfo(fullPath);
+                    if (fi.Length != entry.size)
+                    {
+                        toDownload.Add(entry);
+                        totalBytesToDownload += Math.Max(0, entry.size);
+                        continue;
+                    }
+
+                    LocalCacheEntry cached;
+                    if (cache.TryGetValue(normRel, out cached) &&
+                        cached.size == fi.Length &&
+                        cached.ticks == fi.LastWriteTimeUtc.Ticks &&
+                        string.Equals(cached.sha256, entry.sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue; // Verified instantaneously via cache
+                    }
+
+                    string actualSha = ComputeSha256(fullPath);
+                    if (string.Equals(actualSha, entry.sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        cache[normRel] = new LocalCacheEntry { size = fi.Length, ticks = fi.LastWriteTimeUtc.Ticks, sha256 = actualSha };
+                    }
+                    else
+                    {
+                        toDownload.Add(entry);
+                        totalBytesToDownload += Math.Max(0, entry.size);
+                    }
+                }
+
+                // 2. Delete local files that were removed from the GitHub repository (protecting user settings/resources)
+                Report(onProgress, "cleaning", "Перевірка зайвих файлів...", 0.21f);
+                int deletedCount = 0;
+                foreach (string existingFull in Directory.GetFiles(ClientDir, "*", SearchOption.AllDirectories))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string rel = NormalizeRel(existingFull.Substring(ClientDir.Length).TrimStart('\\', '/'));
+                    if (rel.EndsWith(".yukon_tmp", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(existingFull); } catch { }
+                        continue;
+                    }
+                    if (IsProtectedPath(rel))
+                        continue;
+                    if (!manifestSet.Contains(rel))
+                    {
+                        try
+                        {
+                            File.Delete(existingFull);
+                            cache.Remove(rel);
+                            deletedCount++;
+                        }
+                        catch { }
+                    }
+                }
+
+                // 3. Download ONLY missing / modified files (single file or multi-part chunks)
+                long downloadedSoFar = 0;
+                var sw = Stopwatch.StartNew();
+                for (int i = 0; i < toDownload.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var entry = toDownload[i];
+                    string normRel = NormalizeRel(entry.path);
+                    string fullPath = Path.Combine(ClientDir, normRel.Replace('/', Path.DirectorySeparatorChar));
+                    string dir = Path.GetDirectoryName(fullPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                    string tmpPath = fullPath + ".yukon_tmp";
+                    string shortName = Path.GetFileName(normRel);
+                    long fileBaseOffset = downloadedSoFar;
+
+                    List<string> partUrls = (entry.urls != null && entry.urls.Count > 0)
+                        ? entry.urls
+                        : new List<string> { entry.url };
+
+                    try
+                    {
+                        DownloadMultipartWithRetries(partUrls, tmpPath, (fileBytes) =>
+                        {
+                            long curTotal = fileBaseOffset + fileBytes;
+                            float frac = totalBytesToDownload > 0 ? Math.Min(1f, (float)curTotal / totalBytesToDownload) : 1f;
+                            double mbps = sw.Elapsed.TotalSeconds > 0.25 ? (curTotal / (1024.0 * 1024.0)) / sw.Elapsed.TotalSeconds : 0.0;
+                            string msg = string.Format("Оновлення ({0}/{1}): {2} • {3:0.0} MB/s", i + 1, toDownload.Count, shortName, mbps);
+                            Report(onProgress, "downloading", msg, 0.22f + 0.76f * frac);
+                        }, ct);
+
+                        // Verify SHA-256 before swapping into place
+                        if (!string.IsNullOrEmpty(entry.sha256))
+                        {
+                            string gotSha = ComputeSha256(tmpPath);
+                            if (!string.Equals(gotSha, entry.sha256, StringComparison.OrdinalIgnoreCase))
+                            {
+                                try { File.Delete(tmpPath); } catch { }
+                                Report(onProgress, "error", "Пошкоджено хеш файлу: " + shortName, 0f);
+                                return false;
+                            }
+                        }
+
+                        if (File.Exists(fullPath))
+                        {
+                            try { File.SetAttributes(fullPath, FileAttributes.Normal); } catch { }
+                            File.Delete(fullPath);
+                        }
+                        File.Move(tmpPath, fullPath);
+
+                        var fiNew = new FileInfo(fullPath);
+                        cache[normRel] = new LocalCacheEntry
+                        {
+                            size = fiNew.Length,
+                            ticks = fiNew.LastWriteTimeUtc.Ticks,
+                            sha256 = entry.sha256
+                        };
+                        downloadedSoFar += Math.Max(0, entry.size);
+                    }
+                    catch (Exception ex)
+                    {
+                        try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                        Report(onProgress, "error", "Помилка завантаження " + shortName + ": " + ex.Message, 0f);
+                        return false;
+                    }
+                }
+
+                SaveLocalCache(cachePath, cache);
+                string doneMsg = (toDownload.Count == 0 && deletedCount == 0)
+                    ? "Клієнт актуальний!"
+                    : string.Format("Оновлено {0} файлів (видалено {1})", toDownload.Count, deletedCount);
+                Report(onProgress, "ready", doneMsg, 1.0f);
+                return true;
+            }, ct);
+        }
+
+        private static bool IsProtectedPath(string normRel)
+        {
+            string lower = normRel.ToLowerInvariant();
+            for (int i = 0; i < ProtectedPrefixes.Length; i++)
+            {
+                string p = ProtectedPrefixes[i];
+                if (p.EndsWith("/"))
+                {
+                    if (lower.StartsWith(p, StringComparison.Ordinal)) return true;
+                }
+                else
+                {
+                    if (lower == p) return true;
+                }
+            }
+            return false;
+        }
+
+        private static string NormalizeRel(string path)
+        {
+            return (path ?? string.Empty).Replace('\\', '/').TrimStart('/');
+        }
+
+        private static void Report(Action<SyncProgress> cb, string stage, string msg, float p)
+        {
+            if (cb != null)
+                cb(new SyncProgress { Stage = stage, Message = msg, Progress01 = Math.Max(0f, Math.Min(1f, p)) });
+        }
+
+        private static string DownloadString(string url, int timeoutMs)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "YukonRPLauncher/" + CurrentLauncherVersion;
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.AllowAutoRedirect = true;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                return sr.ReadToEnd();
+            }
+        }
+
+        private static void DownloadFileWithRetries(string url, string destPath, Action<long> onBytes, CancellationToken ct)
+        {
+            DownloadMultipartWithRetries(new List<string> { url }, destPath, onBytes, ct);
+        }
+
+        private static void DownloadMultipartWithRetries(List<string> partUrls, string destPath, Action<long> onBytes, CancellationToken ct)
+        {
+            const int maxRetries = 3;
+            Exception lastEx = null;
+
+            for (int attempt = 1; attempt <= maxRetries; attempt++)
+            {
+                try
+                {
+                    long totalWritten = 0;
+                    using (var outFs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 262144))
+                    {
+                        byte[] buf = new byte[262144];
+                        long lastReportTick = Environment.TickCount;
+
+                        for (int p = 0; p < partUrls.Count; p++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            var req = (HttpWebRequest)WebRequest.Create(partUrls[p]);
+                            req.UserAgent = "YukonRPLauncher/" + CurrentLauncherVersion;
+                            req.Timeout = 30000;
+                            req.ReadWriteTimeout = 60000;
+                            req.AllowAutoRedirect = true;
+
+                            using (var resp = (HttpWebResponse)req.GetResponse())
+                            using (var stream = resp.GetResponseStream())
+                            {
+                                int read;
+                                while ((read = stream.Read(buf, 0, buf.Length)) > 0)
+                                {
+                                    ct.ThrowIfCancellationRequested();
+                                    outFs.Write(buf, 0, read);
+                                    totalWritten += read;
+                                    long now = Environment.TickCount;
+                                    if (onBytes != null && (now - lastReportTick >= 80))
+                                    {
+                                        lastReportTick = now;
+                                        onBytes(totalWritten);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (onBytes != null) onBytes(totalWritten);
+                    return;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    lastEx = ex;
+                    if (attempt < maxRetries) Thread.Sleep(1200 * attempt);
+                }
+            }
+            throw lastEx ?? new IOException("Download failed");
+        }
+
+        private static string ComputeSha256(string path)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 262144))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new StringBuilder(64);
+                for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        private static Dictionary<string, LocalCacheEntry> LoadLocalCache(string path)
+        {
+            if (File.Exists(path))
+            {
+                try
+                {
+                    var d = Json.Deserialize<Dictionary<string, LocalCacheEntry>>(File.ReadAllText(path, Encoding.UTF8));
+                    if (d != null) return new Dictionary<string, LocalCacheEntry>(d, StringComparer.OrdinalIgnoreCase);
+                }
+                catch { }
+            }
+            return new Dictionary<string, LocalCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static void SaveLocalCache(string path, Dictionary<string, LocalCacheEntry> cache)
+        {
+            try { File.WriteAllText(path, Json.Serialize(cache), Encoding.UTF8); } catch { }
+        }
+    }
+}
