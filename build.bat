@@ -7,7 +7,7 @@ if not exist "%CSC%" (
     exit /b 1
 )
 
-echo [1/3] Building YukonRPLauncher.exe...
+echo [1/2] Building YukonRPLauncher.exe...
 "%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output ^
   /win32icon:launcher.ico ^
   /out:YukonRPLauncher.exe ^
@@ -19,28 +19,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [2/3] Packing launcher_payload.zip for installer...
-if not exist dist mkdir dist
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ErrorActionPreference='Stop'; $tmp='dist\_stage'; if(Test-Path $tmp){Remove-Item $tmp -Recurse -Force}; New-Item -ItemType Directory -Force $tmp | Out-Null; Copy-Item 'YukonRPLauncher.exe','servers.json','version.json','launcher.ico' $tmp; Copy-Item 'assets' (Join-Path $tmp 'assets') -Recurse; if(Test-Path 'dist\launcher_payload.zip'){Remove-Item 'dist\launcher_payload.zip' -Force}; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $tmp).Path, (Join-Path (Resolve-Path 'dist').Path 'launcher_payload.zip'), [System.IO.Compression.CompressionLevel]::Optimal, $false); Remove-Item $tmp -Recurse -Force"
+echo [2/2] Building Inno Setup Wizard Installer (YukonRPLauncher_Setup.exe)...
+set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=C:\Program Files\Inno Setup 6\ISCC.exe"
 
-if errorlevel 1 (
-    echo [ERROR] Failed to pack launcher_payload.zip!
+if not exist "%ISCC%" (
+    echo [ERROR] Inno Setup 6 ISCC.exe not found!
     exit /b 1
 )
 
-echo [3/3] Building dist\YukonRPLauncher_Setup.exe...
-"%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output ^
-  /win32icon:launcher.ico ^
-  /resource:dist\launcher_payload.zip,launcher_payload.zip ^
-  /out:dist\YukonRPLauncher_Setup.exe ^
-  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.CSharp.dll ^
-  installer\SetupProgram.cs
-
+"%ISCC%" /Q installer\YukonRPLauncher.iss
 if errorlevel 1 (
-    echo [ERROR] Installer build failed!
+    echo [ERROR] Inno Setup build failed!
     exit /b 1
 )
 
-del /q dist\launcher_payload.zip 2>NUL
-echo [OK] Built YukonRPLauncher.exe and dist\YukonRPLauncher_Setup.exe!
+copy /Y dist\YukonRPLauncher_Setup.exe YukonRPLauncher_Setup.exe >NUL
+echo [OK] Built YukonRPLauncher.exe and Inno Setup YukonRPLauncher_Setup.exe!
