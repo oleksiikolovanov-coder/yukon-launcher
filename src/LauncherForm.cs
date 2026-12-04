@@ -1289,6 +1289,18 @@ namespace YukonRPLauncher
                     DrawAlpha(g, "ui_srv_" + s.Id + "_idle", rc.X, rc.Y, alpha * (1f - t));
                     DrawAlpha(g, "ui_srv_" + s.Id + "_hover", rc.X, rc.Y, alpha * t);
                 }
+
+                // Draw live MTA online count on the right side of the open TEST server row
+                if (s.Open)
+                {
+                    string srvOnline = !_onlineQueryDone ? "..." : (_testServerOnline ? (_onlinePlayers + "/" + _maxPlayers) : "Offline");
+                    int a = (int)(alpha * 225);
+                    using (var b = new SolidBrush(Color.FromArgb(a, _testServerOnline ? 215 : 150, _testServerOnline ? 225 : 160, _testServerOnline ? 245 : 180)))
+                    using (var fmt = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
+                    {
+                        g.DrawString(srvOnline, _fontSmallMuted, b, new RectangleF(rc.X + 160, rc.Y, rc.Width - 172, rc.Height), fmt);
+                    }
+                }
             }
         }
 
