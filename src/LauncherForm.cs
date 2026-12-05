@@ -169,6 +169,7 @@ namespace YukonRPLauncher
         private string _selectedServerId = "test";
         private string _statusKey = "ready";
         private bool _isConnecting;
+        private bool _isGameRunning;
         private bool _serialCopied;
 
         // Animation State (flat array for zero-allocation iteration)
@@ -214,6 +215,7 @@ namespace YukonRPLauncher
 
         private readonly System.Windows.Forms.Timer _animTimer;
         private readonly System.Windows.Forms.Timer _onlineTimer;
+        private readonly System.Windows.Forms.Timer _gameWatchTimer;
         private readonly System.Windows.Forms.Timer _serialTimer;
 
         protected override CreateParams CreateParams
@@ -290,6 +292,11 @@ namespace YukonRPLauncher
 
             _onlineTimer = new System.Windows.Forms.Timer { Interval = 12000 };
             _onlineTimer.Tick += (s, e) => RefreshOnlineCountAsync();
+
+            // Motivation: Poll whether YukonRP.exe / gta_sa.exe is running so the Play button
+            // turns into a non-clickable "У грі" state while the game is open and restores automatically on exit.
+            _gameWatchTimer = new System.Windows.Forms.Timer { Interval = 1200 };
+            _gameWatchTimer.Tick += (s, e) => PollGameRunningState();
 
             _serialTimer = new System.Windows.Forms.Timer { Interval = 1800 };
             _serialTimer.Tick += (s, e) =>
@@ -421,7 +428,9 @@ namespace YukonRPLauncher
         {
             base.OnShown(e);
             RenderAndPresent();
+            PollGameRunningState();
             _onlineTimer.Start();
+            _gameWatchTimer.Start();
             StartBackgroundInitAsync();
         }
 
@@ -661,6 +670,52 @@ namespace YukonRPLauncher
             }
         }
 
+        private static bool IsGameProcessRunning()
+        {
+            foreach (string procName in new[] { "YukonRP", "gta_sa" })
+            {
+                try
+                {
+                    var procs = Process.GetProcessesByName(procName);
+                    bool found = procs != null && procs.Length > 0;
+                    if (procs != null)
+                    {
+                        for (int i = 0; i < procs.Length; i++)
+                            procs[i].Dispose();
+                    }
+                    if (found) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private void PollGameRunningState()
+        {
+            bool running = IsGameProcessRunning();
+            if (running == _isGameRunning)
+                return;
+
+            _isGameRunning = running;
+            if (!_isBusy && !_isConnecting)
+            {
+                if (_isGameRunning)
+                {
+                    _statusKey = "running";
+                    _liveProgress01 = 0f;
+                    _liveStatusText = "У грі|" + CurrentServer.Name;
+                }
+                else
+                {
+                    _statusKey = "ready";
+                    _liveProgress01 = 0f;
+                    _liveStatusText = "Клієнт готовий|Версія " + UpdaterEngine.CurrentLauncherVersion;
+                }
+            }
+            UpdatePlayButtonBounds();
+            WakeAnimation();
+        }
+
         private async void OnPlayClick()
         {
             if (_activeBranch != "miami")
@@ -673,7 +728,7 @@ namespace YukonRPLauncher
                 ShowToast("Сервер закритий. Оберіть YukonRP TEST зверху");
                 return;
             }
-            if (_isConnecting || _isBusy) return;
+            if (_isConnecting || _isBusy || _isGameRunning) return;
 
             _isConnecting = true;
             _isBusy = true;
@@ -730,6 +785,7 @@ namespace YukonRPLauncher
                 ? string.Format("mtasa://{0}:{1}", srv.Ip, srv.Port)
                 : string.Empty;
 
+            _isGameRunning = true;
             _statusKey = "running";
             _liveProgress01 = 0f;
             _liveStatusText = "У грі|" + srv.Name;
@@ -748,6 +804,7 @@ namespace YukonRPLauncher
             }
             catch (Exception ex)
             {
+                _isGameRunning = false;
                 _statusKey = "error";
                 _liveStatusText = "Помилка запуску|Спробуйте ще раз";
                 ShowToast("Помилка запуску: " + ex.Message);
@@ -813,7 +870,7 @@ namespace YukonRPLauncher
             {
                 _hoveredId = hit;
 
-                if (hit == "play" && (_activeBranch != "miami" || !CurrentServer.Open))
+                if (hit == "play" && (_activeBranch != "miami" || !CurrentServer.Open || _isGameRunning))
                     Cursor = Cursors.No;
                 else if (hit != null)
                     Cursor = Cursors.Hand;
@@ -1132,12 +1189,12 @@ namespace YukonRPLauncher
 
         private void DrawStatusPill(Graphics g)
         {
-            // Motivation: Align pill_status's solid body (228x48 inside 260x80 PNG at offset x=16, y=12)
-            // pixel-exact to [sx..sx+sw] x [sy..sy+sh] so cloud icon, 2-line text, and check/spinner are dead-center.
-            const int sx = 430;
-            const int sy = 28;
+            // Motivation: Center the status pill horizontally in the main content area [SidebarWidth..WinWidth]
+            // and align pill_status's solid body (228x48 inside 260x80 PNG at offset x=16, y=12) pixel-exact.
             const int sw = 228;
             const int sh = 48;
+            const int sx = SidebarWidth + (WinWidth - SidebarWidth - sw) / 2;
+            const int sy = 28;
 
             var oldSmooth = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1178,8 +1235,8 @@ namespace YukonRPLauncher
                 }
             }
 
-            // Left cloud icon: solid pixels are y=[1..11] (visual center y=6) -> sy+24-6 = sy+18 centers vertically in 48px pill
-            DrawFast(g, "icon_cloud_dl", sx + 18, sy + 18);
+            // Left cloud icon centered vertically in the 48px pill body
+            DrawFast(g, "icon_cloud_dl", sx + 18, sy + 17);
 
             // Split "Title|Subtitle" cleanly so text always stays concise and never overflows
             string raw = _liveStatusText ?? "Клієнт готовий|Усі файли актуальні";
@@ -1314,13 +1371,35 @@ namespace YukonRPLauncher
 
             if (_activeBranch == "miami" && CurrentServer.Open)
             {
-                int pressOff = _pressedId == "play" ? 1 : (int)Math.Round(-playT);
-                if (_isConnecting)
+                if (_isGameRunning)
+                {
+                    // Motivation: While YukonRP / gta_sa is running, replace the Play button with a
+                    // non-clickable emerald-accented "У грі" pill so players cannot launch duplicate clients.
+                    var oldSmooth = g.SmoothingMode;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    using (var path = CreateRoundedRect(_rcPlayBtn.X, _rcPlayBtn.Y, _rcPlayBtn.Width, _rcPlayBtn.Height, _rcPlayBtn.Height / 2))
+                    using (var fill = new SolidBrush(Color.FromArgb(228, 18, 28, 25)))
+                    using (var border = new Pen(Color.FromArgb(115, 52, 211, 153), 1.2f))
+                    {
+                        g.FillPath(fill, path);
+                        g.DrawPath(border, path);
+                    }
+                    using (var dotBrush = new SolidBrush(Color.FromArgb(52, 211, 153)))
+                        g.FillEllipse(dotBrush, _rcPlayBtn.X + 34, _rcPlayBtn.Y + (_rcPlayBtn.Height - 8) / 2, 8, 8);
+                    using (var txtBrush = new SolidBrush(Color.FromArgb(236, 253, 245)))
+                    using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                    {
+                        g.DrawString("У грі", _fontPillValue, txtBrush, new RectangleF(_rcPlayBtn.X + 50, _rcPlayBtn.Y, _rcPlayBtn.Width - 58, _rcPlayBtn.Height), fmt);
+                    }
+                    g.SmoothingMode = oldSmooth;
+                }
+                else if (_isConnecting)
                 {
                     DrawFast(g, "ui_btn_play_connecting", bx, by);
                 }
                 else
                 {
+                    int pressOff = _pressedId == "play" ? 1 : (int)Math.Round(-playT);
                     DrawAlpha(g, "ui_btn_play_normal", bx, by + pressOff, 1f - playT);
                     DrawAlpha(g, "ui_btn_play_hover", bx, by + pressOff, playT);
                 }
@@ -1407,6 +1486,7 @@ namespace YukonRPLauncher
                 if (_syncCts != null) { try { _syncCts.Cancel(); _syncCts.Dispose(); } catch { } }
                 _animTimer.Dispose();
                 _onlineTimer.Dispose();
+                _gameWatchTimer.Dispose();
                 _serialTimer.Dispose();
                 _toolTip.Dispose();
                 _fontToast.Dispose();
