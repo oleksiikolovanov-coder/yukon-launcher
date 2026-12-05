@@ -405,6 +405,36 @@ namespace YukonRPLauncher
                 }
                 catch { }
             }
+
+            // Motivation: Load embedded ui_btn_play_running.png fallback when not present on disk
+            // so players who auto-update only YukonRPLauncher.exe get the native HiDPI "У ГРІ" button immediately.
+            if (!_assets.ContainsKey("ui_btn_play_running"))
+            {
+                try
+                {
+                    using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("ui_btn_play_running.png"))
+                    {
+                        if (s != null)
+                        {
+                            using (var src = (Bitmap)Image.FromStream(s))
+                            {
+                                int tw = Math.Max(1, src.Width / 2);
+                                int th = Math.Max(1, src.Height / 2);
+                                var baked = new Bitmap(tw, th, PixelFormat.Format32bppPArgb);
+                                using (var g = Graphics.FromImage(baked))
+                                {
+                                    g.CompositingMode = CompositingMode.SourceCopy;
+                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                                    g.DrawImage(src, new Rectangle(0, 0, tw, th), new Rectangle(0, 0, src.Width, src.Height), GraphicsUnit.Pixel);
+                                }
+                                _assets["ui_btn_play_running"] = baked;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
         }
 
         private void BakeStaticBackground()
@@ -1373,25 +1403,9 @@ namespace YukonRPLauncher
             {
                 if (_isGameRunning)
                 {
-                    // Motivation: While YukonRP / gta_sa is running, replace the Play button with a
-                    // non-clickable emerald-accented "У грі" pill so players cannot launch duplicate clients.
-                    var oldSmooth = g.SmoothingMode;
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    using (var path = CreateRoundedRect(_rcPlayBtn.X, _rcPlayBtn.Y, _rcPlayBtn.Width, _rcPlayBtn.Height, _rcPlayBtn.Height / 2))
-                    using (var fill = new SolidBrush(Color.FromArgb(228, 18, 28, 25)))
-                    using (var border = new Pen(Color.FromArgb(115, 52, 211, 153), 1.2f))
-                    {
-                        g.FillPath(fill, path);
-                        g.DrawPath(border, path);
-                    }
-                    using (var dotBrush = new SolidBrush(Color.FromArgb(52, 211, 153)))
-                        g.FillEllipse(dotBrush, _rcPlayBtn.X + 34, _rcPlayBtn.Y + (_rcPlayBtn.Height - 8) / 2, 8, 8);
-                    using (var txtBrush = new SolidBrush(Color.FromArgb(236, 253, 245)))
-                    using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                    {
-                        g.DrawString("У грі", _fontPillValue, txtBrush, new RectangleF(_rcPlayBtn.X + 50, _rcPlayBtn.Y, _rcPlayBtn.Width - 58, _rcPlayBtn.Height), fmt);
-                    }
-                    g.SmoothingMode = oldSmooth;
+                    // Motivation: Render the pre-baked 2x HiDPI "У ГРІ" emerald-glow button matching
+                    // ui_btn_play_normal and ui_btn_closed identically in shadow, typography, and polish.
+                    DrawFast(g, "ui_btn_play_running", bx, by);
                 }
                 else if (_isConnecting)
                 {

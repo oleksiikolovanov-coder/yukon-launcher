@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.6",
-    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.6/YukonRPLauncher.exe",
-    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.6/YukonRPLauncher_Setup.exe",
-    "notes":  "Fix infinite self-update loop: SHA-256 check, --no-self-update guard, UTF-8 retry swap, and exact tag release URLs"
+    "version":  "1.0.7",
+    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.7/YukonRPLauncher.exe",
+    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.7/YukonRPLauncher_Setup.exe",
+    "notes":  "Replace flat \u0027У грі\u0027 button with native 2x HiDPI emerald-glow PNG button (embedded for auto-updates)"
 }

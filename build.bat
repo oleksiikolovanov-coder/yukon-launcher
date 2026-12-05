@@ -10,6 +10,7 @@ if not exist "%CSC%" (
 echo [1/2] Building YukonRPLauncher.exe...
 "%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output ^
   /win32icon:launcher.ico ^
+  /resource:assets\png\ui_btn_play_running.png,ui_btn_play_running.png ^
   /out:YukonRPLauncher.exe ^
   /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
   src\Program.cs src\LauncherForm.cs src\MtaServerQuery.cs src\UpdaterEngine.cs
