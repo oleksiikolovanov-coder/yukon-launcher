@@ -75,7 +75,7 @@ namespace YukonRPLauncher
     /// </summary>
     public sealed class UpdaterEngine
     {
-        public const string CurrentLauncherVersion = "1.0.5";
+        public const string CurrentLauncherVersion = "1.0.6";
         private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
         private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
         private const string DefaultClientBranch = "main";
@@ -204,12 +204,21 @@ namespace YukonRPLauncher
         {
             return Task.Run(() =>
             {
+                // Motivation: Guard against infinite self-update loops — if this process was just
+                // restarted by the self-updater (--no-self-update), never trigger another swap.
+                string[] cmdArgs = Environment.GetCommandLineArgs();
+                for (int i = 0; i < cmdArgs.Length; i++)
+                {
+                    if (string.Equals(cmdArgs[i], "--no-self-update", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+
                 string repo = (cfg != null && !string.IsNullOrWhiteSpace(cfg.launcherRepo))
                     ? cfg.launcherRepo : DefaultLauncherRepo;
 
                 try
                 {
-                    Report(onProgress, "checking", "Перевірка оновлень лаунчера...", 0.08f);
+                    Report(onProgress, "checking", "Перевірка оновлень|Зачекайте...", 0.08f);
                     string json = DownloadGitHubRawFile(repo, "main", "version.json", 8000);
                     var info = Json.Deserialize<LauncherVersionInfo>(json);
                     if (info == null || string.IsNullOrWhiteSpace(info.version) || string.IsNullOrWhiteSpace(info.exeUrl))
@@ -222,7 +231,7 @@ namespace YukonRPLauncher
                     if (remV <= curV)
                         return false;
 
-                    Report(onProgress, "downloading", "Оновлення лаунчера v" + info.version + "...", 0.35f);
+                    Report(onProgress, "downloading", "Оновлення лаунчера|v" + info.version, 0.35f);
                     string curExe = Process.GetCurrentProcess().MainModule.FileName;
                     string newExe = curExe + ".new";
                     DownloadFileWithRetries(info.exeUrl, newExe, null, CancellationToken.None);
@@ -230,21 +239,45 @@ namespace YukonRPLauncher
                     if (!File.Exists(newExe) || new FileInfo(newExe).Length < 10000)
                         return false;
 
-                    Report(onProgress, "downloading", "Перезапуск лаунчера...", 1.0f);
+                    // Motivation: If the downloaded binary is byte-identical to the running exe
+                    // (e.g. a stale CDN/release pointer), abort cleanly instead of looping forever.
+                    string curSha = ComputeSha256(curExe);
+                    string newSha = ComputeSha256(newExe);
+                    if (string.Equals(curSha, newSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(newExe); } catch { }
+                        return false;
+                    }
+
+                    Report(onProgress, "downloading", "Оновлення лаунчера|Перезапуск...", 1.0f);
                     string batPath = Path.Combine(Path.GetTempPath(), "yukon_launcher_update.cmd");
                     int pid = Process.GetCurrentProcess().Id;
                     string bat =
                         "@echo off\r\n" +
+                        "chcp 65001 >NUL\r\n" +
+                        "set /a tries=0\r\n" +
                         ":wait\r\n" +
                         "tasklist /FI \"PID eq " + pid + "\" 2>NUL | find /I \"" + pid + "\" >NUL\r\n" +
                         "if not errorlevel 1 (\r\n" +
+                        "  set /a tries+=1\r\n" +
+                        "  if %tries% GEQ 20 goto swap\r\n" +
                         "  timeout /t 1 /nobreak >NUL\r\n" +
                         "  goto wait\r\n" +
                         ")\r\n" +
-                        "move /Y \"" + newExe + "\" \"" + curExe + "\" >NUL\r\n" +
-                        "start \"\" \"" + curExe + "\"\r\n" +
+                        ":swap\r\n" +
+                        "set /a mtry=0\r\n" +
+                        ":moveloop\r\n" +
+                        "move /Y \"" + newExe + "\" \"" + curExe + "\" >NUL 2>&1\r\n" +
+                        "if errorlevel 1 (\r\n" +
+                        "  set /a mtry+=1\r\n" +
+                        "  if %mtry% LSS 10 (\r\n" +
+                        "    timeout /t 1 /nobreak >NUL\r\n" +
+                        "    goto moveloop\r\n" +
+                        "  )\r\n" +
+                        ")\r\n" +
+                        "start \"\" \"" + curExe + "\" --no-self-update\r\n" +
                         "del \"%~f0\"\r\n";
-                    File.WriteAllText(batPath, bat, Encoding.Default);
+                    File.WriteAllText(batPath, bat, new UTF8Encoding(false));
 
                     Process.Start(new ProcessStartInfo("cmd.exe", "/C \"" + batPath + "\"")
                     {
