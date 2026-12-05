@@ -25,6 +25,8 @@ namespace YukonRPLauncher
         public string launcherRepo { get; set; }
         public string clientRepo { get; set; }
         public string clientBranch { get; set; }
+        public string diagnosticEndpoint { get; set; }
+        public string diagnosticApiKey { get; set; }
         public List<ServerConfigEntry> servers { get; set; }
     }
 
@@ -75,7 +77,7 @@ namespace YukonRPLauncher
     /// </summary>
     public sealed class UpdaterEngine
     {
-        public const string CurrentLauncherVersion = "1.0.7";
+        public const string CurrentLauncherVersion = "1.0.8";
         private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
         private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
         private const string DefaultClientBranch = "main";
@@ -112,6 +114,17 @@ namespace YukonRPLauncher
         public UpdaterEngine(string launcherDir)
         {
             _launcherDir = launcherDir;
+            string updateFailureMarker = Path.Combine(_launcherDir, ".yukon_launcher_update_failed.txt");
+            if (File.Exists(updateFailureMarker))
+            {
+                try
+                {
+                    string details = File.ReadAllText(updateFailureMarker, Encoding.UTF8);
+                    DiagnosticReporter.ReportAsync("launcher", "launcher_update_swap_failed", "Лаунчер не встановив оновлення", details, null);
+                    File.Delete(updateFailureMarker);
+                }
+                catch { }
+            }
         }
 
         public ServersConfigRoot LoadLocalServersConfig()
@@ -222,11 +235,19 @@ namespace YukonRPLauncher
                     string json = DownloadGitHubRawFile(repo, "main", "version.json", 8000);
                     var info = Json.Deserialize<LauncherVersionInfo>(json);
                     if (info == null || string.IsNullOrWhiteSpace(info.version) || string.IsNullOrWhiteSpace(info.exeUrl))
+                    {
+                        DiagnosticReporter.ReportAsync("launcher", "launcher_manifest_invalid", "Лаунчер не завантажив оновлення",
+                            "Repository: " + repo + "\nversion.json is missing version or exeUrl", null);
                         return false;
+                    }
 
                     Version curV, remV;
                     if (!Version.TryParse(CurrentLauncherVersion, out curV) || !Version.TryParse(info.version, out remV))
+                    {
+                        DiagnosticReporter.ReportAsync("launcher", "launcher_version_invalid", "Лаунчер не завантажив оновлення",
+                            "Current version: " + CurrentLauncherVersion + "\nRemote version: " + info.version, null);
                         return false;
+                    }
 
                     if (remV <= curV)
                         return false;
@@ -237,7 +258,11 @@ namespace YukonRPLauncher
                     DownloadFileWithRetries(info.exeUrl, newExe, null, CancellationToken.None);
 
                     if (!File.Exists(newExe) || new FileInfo(newExe).Length < 10000)
+                    {
+                        DiagnosticReporter.ReportAsync("launcher", "launcher_download_invalid", "Лаунчер не завантажив оновлення",
+                            "URL: " + info.exeUrl + "\nDownloaded bytes: " + (File.Exists(newExe) ? new FileInfo(newExe).Length.ToString() : "file missing"), null);
                         return false;
+                    }
 
                     // Motivation: If the downloaded binary is byte-identical to the running exe
                     // (e.g. a stale CDN/release pointer), abort cleanly instead of looping forever.
@@ -251,6 +276,7 @@ namespace YukonRPLauncher
 
                     Report(onProgress, "downloading", "Оновлення лаунчера|Перезапуск...", 1.0f);
                     string batPath = Path.Combine(Path.GetTempPath(), "yukon_launcher_update.cmd");
+                    string failureMarker = Path.Combine(_launcherDir, ".yukon_launcher_update_failed.txt");
                     int pid = Process.GetCurrentProcess().Id;
                     string bat =
                         "@echo off\r\n" +
@@ -275,6 +301,12 @@ namespace YukonRPLauncher
                         "    goto moveloop\r\n" +
                         "  )\r\n" +
                         ")\r\n" +
+                        "if exist \"" + newExe + "\" (\r\n" +
+                        "  >\"" + failureMarker + "\" echo Launcher self-update swap failed after 10 attempts. New=\"" + newExe + "\" Current=\"" + curExe + "\"\r\n" +
+                        "  start \"\" \"" + curExe + "\" --no-self-update\r\n" +
+                        "  del \"%~f0\"\r\n" +
+                        "  exit /b 1\r\n" +
+                        ")\r\n" +
                         "start \"\" \"" + curExe + "\" --no-self-update\r\n" +
                         "del \"%~f0\"\r\n";
                     File.WriteAllText(batPath, bat, new UTF8Encoding(false));
@@ -287,8 +319,11 @@ namespace YukonRPLauncher
                     });
                     return true;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    DiagnosticReporter.ReportAsync("launcher", "launcher_update_failed", "Лаунчер не завантажив оновлення",
+                        "Stage: check/download/swap\nRepository: " + repo + "\nCurrent version: " + CurrentLauncherVersion +
+                        "\nError: " + DiagnosticReporter.DescribeException(ex), null);
                     return false;
                 }
             });
@@ -314,14 +349,19 @@ namespace YukonRPLauncher
                     string mJson = DownloadGitHubRawFile(repo, branch, "manifest.json", 20000);
                     manifest = Json.Deserialize<ClientManifest>(mJson);
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    DiagnosticReporter.ReportAsync("launcher", "client_manifest_failed", "Лаунчер не завантажив файл клієнта",
+                        "Stage: manifest\nRepository: " + repo + "\nBranch: " + branch +
+                        "\nError: " + DiagnosticReporter.DescribeException(ex), null);
                     Report(onProgress, "error", "Помилка оновлення|Немає зв'язку", 0f);
                     return false;
                 }
 
                 if (manifest == null || manifest.files == null || manifest.files.Count == 0)
                 {
+                    DiagnosticReporter.ReportAsync("launcher", "client_manifest_invalid", "Лаунчер отримав порожній manifest клієнта",
+                        "Repository: " + repo + "\nBranch: " + branch, null);
                     Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
                     return false;
                 }
@@ -468,6 +508,10 @@ namespace YukonRPLauncher
                                 if (!string.Equals(gotSha, entry.sha256, StringComparison.OrdinalIgnoreCase))
                                 {
                                     try { File.Delete(tmpPath); } catch { }
+                                    DiagnosticReporter.ReportAsync("launcher", "client_hash_mismatch", "Лаунчер не завантажив файл клієнта",
+                                        "Stage: sha256 verification\nFile: " + normRel + "\nExpected size: " + entry.size +
+                                        "\nExpected SHA-256: " + entry.sha256 + "\nActual SHA-256: " + gotSha +
+                                        "\nURLs: " + string.Join(" | ", partUrls.ToArray()), null);
                                     Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
                                     return false;
                                 }
@@ -490,9 +534,15 @@ namespace YukonRPLauncher
                         };
                         downloadedSoFar += Math.Max(0, entry.size);
                     }
-                    catch (Exception)
+                    catch (Exception ex)
                     {
                         try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                        DiagnosticReporter.ReportAsync("launcher", "client_file_download_failed", "Лаунчер не завантажив файл клієнта",
+                            "Stage: download/write\nFile: " + normRel + "\nFile index: " + (i + 1) + "/" + toDownload.Count +
+                            "\nExpected size: " + entry.size + "\nExpected SHA-256: " + entry.sha256 +
+                            "\nURLs: " + string.Join(" | ", partUrls.ToArray()) +
+                            "\nFree disk bytes: " + GetFreeDiskBytes(ClientDir) +
+                            "\nError: " + DiagnosticReporter.DescribeException(ex), null);
                         Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
                         return false;
                     }
@@ -528,6 +578,12 @@ namespace YukonRPLauncher
         private static string NormalizeRel(string path)
         {
             return (path ?? string.Empty).Replace('\\', '/').TrimStart('/');
+        }
+
+        private static long GetFreeDiskBytes(string path)
+        {
+            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace; }
+            catch { return -1; }
         }
 
         private static void Report(Action<SyncProgress> cb, string stage, string msg, float p)

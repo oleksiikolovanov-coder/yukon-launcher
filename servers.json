@@ -2,6 +2,8 @@
   "launcherRepo": "oleksiikolovanov-coder/yukon-launcher",
   "clientRepo": "oleksiikolovanov-coder/yukon-client",
   "clientBranch": "main",
+  "diagnosticEndpoint": "https://yukon-diagnostics.yukon-diagnostics-relay.workers.dev/",
+  "diagnosticApiKey": "sjQa7uiz+IwqkcDoBNgd839J/tHBsSQQHl9AHdy9MnE=",
   "servers": [
     {
       "id": "test",

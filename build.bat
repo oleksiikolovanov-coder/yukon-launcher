@@ -13,7 +13,7 @@ echo [1/2] Building YukonRPLauncher.exe...
   /resource:assets\png\ui_btn_play_running.png,ui_btn_play_running.png ^
   /out:YukonRPLauncher.exe ^
   /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
-  src\Program.cs src\LauncherForm.cs src\MtaServerQuery.cs src\UpdaterEngine.cs
+  src\Program.cs src\LauncherForm.cs src\MtaServerQuery.cs src\UpdaterEngine.cs src\DiagnosticReporter.cs src\GameDiagnosticsMonitor.cs
 
 if errorlevel 1 (
     echo [ERROR] Launcher build failed!

@@ -1,0 +1,11 @@
+{
+  "name": "yukon-diagnostics-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

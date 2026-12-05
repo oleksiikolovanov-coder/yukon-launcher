@@ -141,6 +141,7 @@ namespace YukonRPLauncher
         private readonly string _pngDir;
         private readonly string _launcherDir;
         private readonly UpdaterEngine _updater;
+        private readonly GameDiagnosticsMonitor _gameDiagnostics;
         private ServersConfigRoot _serversConfig;
 
         // Live server online & sync status
@@ -246,6 +247,8 @@ namespace YukonRPLauncher
             _launcherDir = baseDir;
             _updater = new UpdaterEngine(_launcherDir);
             _serversConfig = _updater.LoadLocalServersConfig();
+            DiagnosticReporter.Configure(_serversConfig.diagnosticEndpoint, _serversConfig.diagnosticApiKey);
+            _gameDiagnostics = new GameDiagnosticsMonitor(_updater.ClientDir);
             ApplyServersConfig(_serversConfig);
 
             string icoPath = ResolvePath(baseDir, "launcher.ico");
@@ -295,7 +298,7 @@ namespace YukonRPLauncher
 
             // Motivation: Poll whether YukonRP.exe / gta_sa.exe is running so the Play button
             // turns into a non-clickable "У грі" state while the game is open and restores automatically on exit.
-            _gameWatchTimer = new System.Windows.Forms.Timer { Interval = 1200 };
+            _gameWatchTimer = new System.Windows.Forms.Timer { Interval = 2500 };
             _gameWatchTimer.Tick += (s, e) => PollGameRunningState();
 
             _serialTimer = new System.Windows.Forms.Timer { Interval = 1800 };
@@ -473,6 +476,7 @@ namespace YukonRPLauncher
                 if (updated != null)
                 {
                     _serversConfig = updated;
+                    DiagnosticReporter.Configure(updated.diagnosticEndpoint, updated.diagnosticApiKey);
                     ApplyServersConfig(updated);
                 }
             }
@@ -700,29 +704,9 @@ namespace YukonRPLauncher
             }
         }
 
-        private static bool IsGameProcessRunning()
-        {
-            foreach (string procName in new[] { "YukonRP", "gta_sa" })
-            {
-                try
-                {
-                    var procs = Process.GetProcessesByName(procName);
-                    bool found = procs != null && procs.Length > 0;
-                    if (procs != null)
-                    {
-                        for (int i = 0; i < procs.Length; i++)
-                            procs[i].Dispose();
-                    }
-                    if (found) return true;
-                }
-                catch { }
-            }
-            return false;
-        }
-
         private void PollGameRunningState()
         {
-            bool running = IsGameProcessRunning();
+            bool running = _gameDiagnostics.Poll();
             if (running == _isGameRunning)
                 return;
 
@@ -779,9 +763,11 @@ namespace YukonRPLauncher
             {
                 ok = false;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 _liveStatusText = "Помилка оновлення|Спробуйте ще раз";
+                DiagnosticReporter.Report("launcher", "client_update_unhandled", "Лаунчер не завантажив файл клієнта",
+                    DiagnosticReporter.DescribeException(ex), null);
                 ok = false;
             }
 
@@ -805,6 +791,8 @@ namespace YukonRPLauncher
                 _statusKey = "error";
                 _liveStatusText = "Клієнт не знайдено|Перезапустіть оновлення";
                 ShowToast("Файл клієнта не знайдено!");
+                DiagnosticReporter.Report("launcher", "client_executable_missing", "Лаунчер не завантажив файл клієнта",
+                    "Missing file after successful sync: " + clientExe, null);
                 WakeAnimation();
                 return;
             }
@@ -824,13 +812,14 @@ namespace YukonRPLauncher
 
             try
             {
-                Process.Start(new ProcessStartInfo
+                Process gameProcess = Process.Start(new ProcessStartInfo
                 {
                     FileName = clientExe,
                     Arguments = connectArgs,
                     WorkingDirectory = _updater.ClientDir,
                     UseShellExecute = true
                 });
+                _gameDiagnostics.Started(gameProcess, srv.Name + " " + srv.Ip + ":" + srv.Port);
             }
             catch (Exception ex)
             {
@@ -838,6 +827,8 @@ namespace YukonRPLauncher
                 _statusKey = "error";
                 _liveStatusText = "Помилка запуску|Спробуйте ще раз";
                 ShowToast("Помилка запуску: " + ex.Message);
+                DiagnosticReporter.Report("client", "client_launch_failed", "Клієнт не запустився",
+                    "Exe: " + clientExe + "\nArguments: " + connectArgs + "\nError: " + DiagnosticReporter.DescribeException(ex), null);
                 WakeAnimation();
             }
         }
@@ -1502,6 +1493,7 @@ namespace YukonRPLauncher
                 _onlineTimer.Dispose();
                 _gameWatchTimer.Dispose();
                 _serialTimer.Dispose();
+                _gameDiagnostics.Dispose();
                 _toolTip.Dispose();
                 _fontToast.Dispose();
                 _fontSmallMuted.Dispose();

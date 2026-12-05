@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.7",
-    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.7/YukonRPLauncher.exe",
-    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.7/YukonRPLauncher_Setup.exe",
-    "notes":  "Replace flat \u0027У грі\u0027 button with native 2x HiDPI emerald-glow PNG button (embedded for auto-updates)"
+    "version":  "1.0.8",
+    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.8/YukonRPLauncher.exe",
+    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.8/YukonRPLauncher_Setup.exe",
+    "notes":  "Надійна діагностика крашів, зависань та помилок оновлення через захищений Telegram relay"
 }

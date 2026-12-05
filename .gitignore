@@ -3,3 +3,6 @@ dist/launcher_payload.zip
 *.new
 *.tmp
 Yukon/
+diagnostics-relay/wrangler.toml
+.dev.vars
+.yukon_launcher_update_failed.txt

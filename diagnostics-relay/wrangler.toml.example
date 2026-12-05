@@ -1,0 +1,29 @@
+name = "yukon-diagnostics"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Non-secret IDs. Fill these after sending one message in each Telegram topic.
+[vars]
+TELEGRAM_CHAT_ID = "-1000000000000"
+LAUNCHER_THREAD_ID = "2"
+CLIENT_THREAD_ID = "3"
+
+[[ratelimits]]
+name = "INSTALL_RATE_LIMITER"
+namespace_id = "19001"
+
+  [ratelimits.simple]
+  limit = 8
+  period = 60
+
+[[ratelimits]]
+name = "GLOBAL_RATE_LIMITER"
+namespace_id = "19002"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+# Set secrets only through Wrangler; never put their values in this file:
+# npx wrangler secret put TELEGRAM_BOT_TOKEN
+# npx wrangler secret put INGEST_KEY

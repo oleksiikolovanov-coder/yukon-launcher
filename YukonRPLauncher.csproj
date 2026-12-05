@@ -23,6 +23,8 @@
     <Compile Include="src\LauncherForm.cs" />
     <Compile Include="src\MtaServerQuery.cs" />
     <Compile Include="src\UpdaterEngine.cs" />
+    <Compile Include="src\DiagnosticReporter.cs" />
+    <Compile Include="src\GameDiagnosticsMonitor.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>
