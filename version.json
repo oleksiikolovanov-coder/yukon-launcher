@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.4",
+    "version":  "1.0.5",
     "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher.exe",
     "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/latest/download/YukonRPLauncher_Setup.exe",
-    "notes":  "Pixel-exact vertical and horizontal centering for online \u0026 status pills"
+    "notes":  "Center top status pill and turn Play button into non-clickable \u0027У грі\u0027 state while game is running"
 }
