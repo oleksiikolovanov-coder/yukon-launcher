@@ -157,7 +157,7 @@ namespace YukonRPLauncher
         // Servers (populated from servers.json, auto-refreshed from GitHub)
         private ServerInfo[] _servers = new[]
         {
-            new ServerInfo { Id = "test", Name = "YukonRP TEST", Ip = "79.108.161.23", Port = 22003, Open = true },
+            new ServerInfo { Id = "test", Name = "YukonRP TEST", Ip = "79.108.160.222", Port = 22003, Open = true },
             new ServerInfo { Id = "s1", Name = "Server 01", Ip = "", Port = 22003, Open = false },
             new ServerInfo { Id = "s2", Name = "Server 02", Ip = "", Port = 22003, Open = false },
             new ServerInfo { Id = "s3", Name = "Server 03", Ip = "", Port = 22003, Open = false },

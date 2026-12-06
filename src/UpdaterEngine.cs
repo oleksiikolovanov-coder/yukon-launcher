@@ -77,7 +77,7 @@ namespace YukonRPLauncher
     /// </summary>
     public sealed class UpdaterEngine
     {
-        public const string CurrentLauncherVersion = "1.0.8";
+        public const string CurrentLauncherVersion = "1.0.9";
         private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
         private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
         private const string DefaultClientBranch = "main";
@@ -147,7 +147,7 @@ namespace YukonRPLauncher
                 clientBranch = DefaultClientBranch,
                 servers = new List<ServerConfigEntry>
                 {
-                    new ServerConfigEntry { id = "test", name = "YukonRP TEST", ip = "79.108.161.23", port = 22003, open = true },
+                    new ServerConfigEntry { id = "test", name = "YukonRP TEST", ip = "79.108.160.222", port = 22003, open = true },
                     new ServerConfigEntry { id = "s1", name = "Server 01", ip = "", port = 22003, open = false },
                     new ServerConfigEntry { id = "s2", name = "Server 02", ip = "", port = 22003, open = false },
                     new ServerConfigEntry { id = "s3", name = "Server 03", ip = "", port = 22003, open = false },

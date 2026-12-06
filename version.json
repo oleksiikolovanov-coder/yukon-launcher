@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.8",
-    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.8/YukonRPLauncher.exe",
-    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.8/YukonRPLauncher_Setup.exe",
-    "notes":  "Надійна діагностика крашів, зависань та помилок оновлення через захищений Telegram relay"
+    "version":  "1.0.9",
+    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.9/YukonRPLauncher.exe",
+    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.9/YukonRPLauncher_Setup.exe",
+    "notes":  "Оновлено IP тестового сервера на 79.108.160.222:22003"
 }
