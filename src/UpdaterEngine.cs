@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -47,10 +48,22 @@ namespace YukonRPLauncher
         public List<string> urls { get; set; }
     }
 
+    public sealed class ClientPackEntry
+    {
+        public string id { get; set; }
+        public string targetDir { get; set; }
+        public long size { get; set; }
+        public string sha256 { get; set; }
+        public string url { get; set; }
+        public List<string> urls { get; set; }
+    }
+
     public sealed class ClientManifest
     {
+        public string engine { get; set; }
         public string version { get; set; }
         public string updatedAt { get; set; }
+        public List<ClientPackEntry> packs { get; set; }
         public List<ClientFileEntry> files { get; set; }
     }
 
@@ -77,7 +90,7 @@ namespace YukonRPLauncher
     /// </summary>
     public sealed class UpdaterEngine
     {
-        public const string CurrentLauncherVersion = "1.0.9";
+        public const string CurrentLauncherVersion = "1.0.10";
         private const string DefaultLauncherRepo = "oleksiikolovanov-coder/yukon-launcher";
         private const string DefaultClientRepo = "oleksiikolovanov-coder/yukon-client";
         private const string DefaultClientBranch = "main";
@@ -87,15 +100,28 @@ namespace YukonRPLauncher
         // Protected player-local paths inside Yukon\ that delta-delete must NEVER remove
         private static readonly string[] ProtectedPrefixes = new[]
         {
-            "gta_sa.set",
-            "mta/config/coreconfig.xml",
-            "mta/logs/",
-            "mta/mta/logs/",
-            "mta/dumps/",
-            "mta/cef/cache/",
-            "mods/deathmatch/resources/",
+            "yukonrp_data/streamingassets/",
             "screenshots/",
-            ".yukon_sync_cache.json"
+            "player.log",
+            ".yukon_sync_cache.json",
+            ".yukon_packs_cache.json",
+            ".yukon_unity_migrated"
+        };
+
+        // Legacy MTA files & directories automatically deleted during MTA -> Unity migration
+        private static readonly string[] LegacyMtaDirs = new[]
+        {
+            "MTA", "mods", "models", "audio", "anim", "data", "enbseries",
+            "ImVehFt", "lcmods", "movies", "skins", "text", "server", "lib"
+        };
+
+        private static readonly string[] LegacyMtaFiles = new[]
+        {
+            "gta_sa.exe", "gta_sa.set", "mtasa.dll", "d3d9.dll", "d3dx9_25.dll", "d3dx9_40.dll",
+            "eax.dll", "ogg.dll", "vorbis.dll", "vorbisFile.dll", "vorbisHooked.dll",
+            "enblocal.ini", "enbseries.ini", "fix.black_roads.asi", "flickr.asi",
+            "FramerateVigilante.ini", "lcmods.ini", "lcmods.log", "NormalMapFix.asi",
+            "SilentPatchSA.asi", "SilentPatchSA.ini", "stream.ini"
         };
 
         private readonly string _launcherDir;
@@ -366,6 +392,31 @@ namespace YukonRPLauncher
                     return false;
                 }
 
+                // 0. Automatic MTA -> Unity migration: cleanly remove legacy MTA/GTA SA files before installing Unity build
+                bool isUnityManifest = string.Equals(manifest.engine, "unity", StringComparison.OrdinalIgnoreCase);
+                if (!isUnityManifest)
+                {
+                    for (int i = 0; i < manifest.files.Count; i++)
+                    {
+                        if (string.Equals(NormalizeRel(manifest.files[i].path), "UnityPlayer.dll", StringComparison.OrdinalIgnoreCase))
+                        {
+                            isUnityManifest = true;
+                            break;
+                        }
+                    }
+                }
+                if (isUnityManifest)
+                {
+                    MigrateFromLegacyMtaIfNeeded(onProgress, ct);
+                }
+
+                // 0.5. Sync compressed asset packs (e.g. StreamingAssets/YukonResources) with SHA-256 verification
+                if (manifest.packs != null && manifest.packs.Count > 0)
+                {
+                    if (!SyncAssetPacks(manifest.packs, onProgress, ct))
+                        return false;
+                }
+
                 // 1. Load fast local hash cache so unchanged files verify instantaneously
                 string cachePath = Path.Combine(ClientDir, ".yukon_sync_cache.json");
                 var cache = LoadLocalCache(cachePath);
@@ -555,6 +606,220 @@ namespace YukonRPLauncher
                 Report(onProgress, "ready", doneMsg, 1.0f);
                 return true;
             }, ct);
+        }
+
+        private void MigrateFromLegacyMtaIfNeeded(Action<SyncProgress> onProgress, CancellationToken ct)
+        {
+            string markerPath = Path.Combine(ClientDir, ".yukon_unity_migrated");
+            bool hasLegacy = File.Exists(Path.Combine(ClientDir, "gta_sa.exe"))
+                || File.Exists(Path.Combine(ClientDir, "mtasa.dll"))
+                || Directory.Exists(Path.Combine(ClientDir, "MTA"))
+                || Directory.Exists(Path.Combine(ClientDir, "mods"))
+                || Directory.Exists(Path.Combine(ClientDir, "models"));
+
+            if (!hasLegacy)
+            {
+                if (!File.Exists(markerPath))
+                {
+                    try { File.WriteAllText(markerPath, "unity-migrated " + DateTime.UtcNow.ToString("o"), Encoding.UTF8); } catch { }
+                }
+                return;
+            }
+
+            Report(onProgress, "cleaning", "Перехід на Unity|Видалення старого MTA...", 0.04f);
+            DiagnosticReporter.Log("INFO", "Legacy MTA client detected in " + ClientDir + " — starting automatic cleanup for Unity migration");
+
+            // Close any running legacy gta_sa process so files are not locked
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName("gta_sa"))
+                {
+                    try { if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            catch { }
+
+            for (int i = 0; i < LegacyMtaDirs.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string dirPath = Path.Combine(ClientDir, LegacyMtaDirs[i]);
+                if (Directory.Exists(dirPath))
+                {
+                    try { ForceDeleteDirectory(dirPath); } catch { }
+                }
+            }
+
+            for (int i = 0; i < LegacyMtaFiles.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string filePath = Path.Combine(ClientDir, LegacyMtaFiles[i]);
+                if (File.Exists(filePath))
+                {
+                    try
+                    {
+                        File.SetAttributes(filePath, FileAttributes.Normal);
+                        File.Delete(filePath);
+                    }
+                    catch { }
+                }
+            }
+
+            // Remove old MTA YukonRP.exe (<= 650 KB without UnityPlayer.dll) & old sync cache so Unity exe is downloaded fresh
+            if (!File.Exists(Path.Combine(ClientDir, "UnityPlayer.dll")))
+            {
+                string oldExe = Path.Combine(ClientDir, "YukonRP.exe");
+                if (File.Exists(oldExe))
+                {
+                    try { File.SetAttributes(oldExe, FileAttributes.Normal); File.Delete(oldExe); } catch { }
+                }
+            }
+            string oldCache = Path.Combine(ClientDir, ".yukon_sync_cache.json");
+            if (File.Exists(oldCache)) { try { File.Delete(oldCache); } catch { } }
+
+            try { File.WriteAllText(markerPath, "unity-migrated " + DateTime.UtcNow.ToString("o"), Encoding.UTF8); } catch { }
+            DiagnosticReporter.Log("INFO", "Legacy MTA cleanup completed cleanly.");
+        }
+
+        private static void ForceDeleteDirectory(string path)
+        {
+            foreach (string file in Directory.GetFiles(path, "*", SearchOption.AllDirectories))
+            {
+                try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
+            }
+            Directory.Delete(path, true);
+        }
+
+        private bool SyncAssetPacks(List<ClientPackEntry> packs, Action<SyncProgress> onProgress, CancellationToken ct)
+        {
+            string packCachePath = Path.Combine(ClientDir, ".yukon_packs_cache.json");
+            var installed = LoadPackCache(packCachePath);
+            var toInstall = new List<ClientPackEntry>();
+            long totalPackBytes = 0;
+
+            for (int i = 0; i < packs.Count; i++)
+            {
+                var pk = packs[i];
+                if (pk == null || string.IsNullOrWhiteSpace(pk.id)) continue;
+                string prevSha;
+                string targetFull = string.IsNullOrWhiteSpace(pk.targetDir)
+                    ? ClientDir
+                    : Path.Combine(ClientDir, NormalizeRel(pk.targetDir).Replace('/', Path.DirectorySeparatorChar));
+
+                bool hasFiles = Directory.Exists(targetFull) && Directory.GetFiles(targetFull, "*", SearchOption.AllDirectories).Length > 0;
+                if (installed.TryGetValue(pk.id, out prevSha) &&
+                    string.Equals(prevSha, pk.sha256, StringComparison.OrdinalIgnoreCase) &&
+                    hasFiles)
+                {
+                    continue;
+                }
+                toInstall.Add(pk);
+                totalPackBytes += Math.Max(0, pk.size);
+            }
+
+            if (toInstall.Count == 0)
+                return true;
+
+            long downloadedSoFar = 0;
+            var sw = Stopwatch.StartNew();
+
+            for (int i = 0; i < toInstall.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var pk = toInstall[i];
+                List<string> partUrls = (pk.urls != null && pk.urls.Count > 0)
+                    ? pk.urls
+                    : new List<string> { pk.url };
+
+                string tmpZip = Path.Combine(ClientDir, ".yukon_pack_" + pk.id + ".zip.yukon_tmp");
+                long baseOffset = downloadedSoFar;
+
+                try
+                {
+                    DownloadMultipartWithRetries(partUrls, tmpZip, (fileBytes) =>
+                    {
+                        long curTotal = baseOffset + fileBytes;
+                        float frac = totalPackBytes > 0 ? Math.Min(1f, (float)curTotal / totalPackBytes) : 1f;
+                        double mbps = sw.Elapsed.TotalSeconds > 0.25 ? (curTotal / (1024.0 * 1024.0)) / sw.Elapsed.TotalSeconds : 0.0;
+                        float overall = 0.06f + 0.50f * frac;
+                        string msg = string.Format("Завантаження Unity|{0}% • {1:0.0} MB/s", (int)(frac * 100f), mbps);
+                        Report(onProgress, "downloading", msg, overall);
+                    }, ct);
+
+                    if (!string.IsNullOrEmpty(pk.sha256))
+                    {
+                        Report(onProgress, "checking", "Перевірка пакету|" + pk.id, 0.57f);
+                        string gotSha = ComputeSha256(tmpZip);
+                        if (!string.Equals(gotSha, pk.sha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { File.Delete(tmpZip); } catch { }
+                            DiagnosticReporter.ReportAsync("launcher", "client_pack_hash_mismatch", "Лаунчер не завантажив пакет ресурсів",
+                                "Pack: " + pk.id + "\nExpected SHA-256: " + pk.sha256 + "\nActual SHA-256: " + gotSha, null);
+                            Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
+                            return false;
+                        }
+                    }
+
+                    Report(onProgress, "cleaning", "Розпакування ресурсів|" + (i + 1) + "/" + toInstall.Count, 0.58f);
+                    string targetFull = string.IsNullOrWhiteSpace(pk.targetDir)
+                        ? ClientDir
+                        : Path.Combine(ClientDir, NormalizeRel(pk.targetDir).Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(targetFull);
+
+                    using (var archive = ZipFile.OpenRead(tmpZip))
+                    {
+                        int count = archive.Entries.Count;
+                        for (int e = 0; e < count; e++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            var entry = archive.Entries[e];
+                            if (string.IsNullOrEmpty(entry.Name)) continue; // directory entry
+                            string destPath = Path.Combine(targetFull, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+                            string destDir = Path.GetDirectoryName(destPath);
+                            if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
+                            if (File.Exists(destPath))
+                            {
+                                try { File.SetAttributes(destPath, FileAttributes.Normal); } catch { }
+                            }
+                            entry.ExtractToFile(destPath, true);
+                        }
+                    }
+
+                    try { File.Delete(tmpZip); } catch { }
+                    installed[pk.id] = pk.sha256 ?? string.Empty;
+                    SavePackCache(packCachePath, installed);
+                    downloadedSoFar += Math.Max(0, pk.size);
+                }
+                catch (Exception ex)
+                {
+                    try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
+                    DiagnosticReporter.ReportAsync("launcher", "client_pack_failed", "Помилка розпакування пакету Unity",
+                        "Pack: " + pk.id + "\nFree disk bytes: " + GetFreeDiskBytes(ClientDir) +
+                        "\nError: " + DiagnosticReporter.DescribeException(ex), null);
+                    Report(onProgress, "error", "Помилка оновлення|Спробуйте ще раз", 0f);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static Dictionary<string, string> LoadPackCache(string path)
+        {
+            if (File.Exists(path))
+            {
+                try
+                {
+                    var d = Json.Deserialize<Dictionary<string, string>>(File.ReadAllText(path, Encoding.UTF8));
+                    if (d != null) return new Dictionary<string, string>(d, StringComparer.OrdinalIgnoreCase);
+                }
+                catch { }
+            }
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static void SavePackCache(string path, Dictionary<string, string> cache)
+        {
+            try { File.WriteAllText(path, Json.Serialize(cache), Encoding.UTF8); } catch { }
         }
 
         private static bool IsProtectedPath(string normRel)

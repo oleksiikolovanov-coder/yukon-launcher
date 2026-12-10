@@ -11,8 +11,11 @@ echo [1/2] Building YukonRPLauncher.exe...
 "%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output ^
   /win32icon:launcher.ico ^
   /resource:assets\png\ui_btn_play_running.png,ui_btn_play_running.png ^
+  /resource:assets\png\ui_side_miami_active.png,ui_side_miami_active.png ^
+  /resource:assets\png\ui_side_miami_hover.png,ui_side_miami_hover.png ^
+  /resource:assets\png\ui_side_miami_idle.png,ui_side_miami_idle.png ^
   /out:YukonRPLauncher.exe ^
-  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
+  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
   src\Program.cs src\LauncherForm.cs src\MtaServerQuery.cs src\UpdaterEngine.cs src\DiagnosticReporter.cs src\GameDiagnosticsMonitor.cs
 
 if errorlevel 1 (

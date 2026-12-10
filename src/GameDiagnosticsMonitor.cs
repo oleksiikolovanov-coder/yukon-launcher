@@ -124,7 +124,7 @@ namespace YukonRPLauncher
 
         private Process FindLiveGameProcess()
         {
-            foreach (string name in new[] { "gta_sa", "YukonRP" })
+            foreach (string name in new[] { "YukonRP", "gta_sa" })
             {
                 try
                 {
@@ -204,11 +204,15 @@ namespace YukonRPLauncher
         private string BuildLogTail()
         {
             var sb = new StringBuilder("Recent client logs:\n");
+            string localLow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow", "DefaultCompany", "YukonRP", "Player.log");
+            string unityTail = ReadTail(localLow, 6000);
+            if (!string.IsNullOrWhiteSpace(unityTail)) sb.AppendLine("\n--- Unity Player.log ---\n" + unityTail);
+
             foreach (string rel in new[]
             {
+                Path.Combine("YukonRP_Data", "output_log.txt"),
                 Path.Combine("MTA", "logs", "logfile.txt"),
                 Path.Combine("MTA", "logs", "console.log"),
-                Path.Combine("MTA", "MTA", "logs", "logfile.txt"),
                 "lcmods.log"
             })
             {

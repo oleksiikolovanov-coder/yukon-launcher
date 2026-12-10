@@ -1,6 +1,6 @@
 ﻿{
-    "version":  "1.0.9",
-    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.9/YukonRPLauncher.exe",
-    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.9/YukonRPLauncher_Setup.exe",
-    "notes":  "Оновлено IP тестового сервера на 79.108.160.222:22003"
+    "version":  "1.0.10",
+    "exeUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.10/YukonRPLauncher.exe",
+    "setupUrl":  "https://github.com/oleksiikolovanov-coder/yukon-launcher/releases/download/v1.0.10/YukonRPLauncher_Setup.exe",
+    "notes":  "Перехід на Unity: іконка Unity, автовидалення MTA та запуск YukonRP Unity"
 }

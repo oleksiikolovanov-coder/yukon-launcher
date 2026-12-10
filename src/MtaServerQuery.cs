@@ -32,6 +32,26 @@ namespace YukonRPLauncher
             if (string.IsNullOrWhiteSpace(ip) || gamePort <= 0)
                 return res;
 
+            // 1. Primary probe: YukonRP Unity Sync Server (TCP port 22003)
+            try
+            {
+                using (var tcp = new TcpClient())
+                {
+                    IAsyncResult ar = tcp.BeginConnect(ip, gamePort, null, null);
+                    if (ar.AsyncWaitHandle.WaitOne(timeoutMs) && tcp.Connected)
+                    {
+                        tcp.EndConnect(ar);
+                        res.Online = true;
+                        res.ServerName = "YukonRP Unity";
+                        res.Players = 0;
+                        res.MaxPlayers = 100;
+                        return res;
+                    }
+                }
+            }
+            catch { }
+
+            // 2. Legacy fallback: MTA:SA ASE UDP protocol (gamePort + 123)
             try
             {
                 using (var udp = new UdpClient())

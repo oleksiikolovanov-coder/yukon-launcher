@@ -409,30 +409,53 @@ namespace YukonRPLauncher
                 catch { }
             }
 
-            // Motivation: Load embedded ui_btn_play_running.png fallback when not present on disk
-            // so players who auto-update only YukonRPLauncher.exe get the native HiDPI "У ГРІ" button immediately.
-            if (!_assets.ContainsKey("ui_btn_play_running"))
+            // Motivation: Force-load embedded Unity sidebar icons + ui_btn_play_running.png so
+            // existing players who auto-update only YukonRPLauncher.exe immediately get the new Unity
+            // icon instead of the old GTA SA icon stored on disk.
+            string[] embeddedAssets = new[]
             {
+                "ui_btn_play_running",
+                "ui_side_miami_active",
+                "ui_side_miami_hover",
+                "ui_side_miami_idle"
+            };
+            var asm = System.Reflection.Assembly.GetExecutingAssembly();
+            for (int e = 0; e < embeddedAssets.Length; e++)
+            {
+                string key = embeddedAssets[e];
+                bool forceOverride = key.StartsWith("ui_side_miami_", StringComparison.OrdinalIgnoreCase);
+                if (!forceOverride && _assets.ContainsKey(key)) continue;
                 try
                 {
-                    using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("ui_btn_play_running.png"))
+                    using (var s = asm.GetManifestResourceStream(key + ".png"))
                     {
-                        if (s != null)
+                        if (s == null) continue;
+                        // Refresh on-disk PNG copy as well if writable
+                        if (forceOverride && Directory.Exists(_pngDir))
                         {
-                            using (var src = (Bitmap)Image.FromStream(s))
+                            try
                             {
-                                int tw = Math.Max(1, src.Width / 2);
-                                int th = Math.Max(1, src.Height / 2);
-                                var baked = new Bitmap(tw, th, PixelFormat.Format32bppPArgb);
-                                using (var g = Graphics.FromImage(baked))
-                                {
-                                    g.CompositingMode = CompositingMode.SourceCopy;
-                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                                    g.DrawImage(src, new Rectangle(0, 0, tw, th), new Rectangle(0, 0, src.Width, src.Height), GraphicsUnit.Pixel);
-                                }
-                                _assets["ui_btn_play_running"] = baked;
+                                using (var fsOut = new FileStream(Path.Combine(_pngDir, key + ".png"), FileMode.Create, FileAccess.Write, FileShare.Read))
+                                    s.CopyTo(fsOut);
+                                s.Position = 0;
                             }
+                            catch { try { s.Position = 0; } catch { } }
+                        }
+                        using (var src = (Bitmap)Image.FromStream(s))
+                        {
+                            int tw = Math.Max(1, src.Width / 2);
+                            int th = Math.Max(1, src.Height / 2);
+                            var baked = new Bitmap(tw, th, PixelFormat.Format32bppPArgb);
+                            using (var g = Graphics.FromImage(baked))
+                            {
+                                g.CompositingMode = CompositingMode.SourceCopy;
+                                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                                g.DrawImage(src, new Rectangle(0, 0, tw, th), new Rectangle(0, 0, src.Width, src.Height), GraphicsUnit.Pixel);
+                            }
+                            Bitmap old;
+                            if (_assets.TryGetValue(key, out old) && old != null) old.Dispose();
+                            _assets[key] = baked;
                         }
                     }
                 }
@@ -797,10 +820,10 @@ namespace YukonRPLauncher
                 return;
             }
 
-            // Launch MTA client with native mtasa://ip:port auto-connect read dynamically from servers.json
+            // Launch YukonRP Unity client with server IP/port arguments read dynamically from servers.json
             var srv = CurrentServer;
             string connectArgs = !string.IsNullOrWhiteSpace(srv.Ip)
-                ? string.Format("mtasa://{0}:{1}", srv.Ip, srv.Port)
+                ? string.Format("--server {0} --port {1}", srv.Ip, srv.Port)
                 : string.Empty;
 
             _isGameRunning = true;
@@ -870,7 +893,7 @@ namespace YukonRPLauncher
             switch (id)
             {
                 case "logo": return "YukonRP";
-                case "side-miami": return "YukonRP — Сервери";
+                case "side-miami": return "YukonRP Unity — Сервери";
                 case "side-gta4": return "GTA IV (У розробці)";
                 case "side-gta5": return "GTA V (У розробці)";
                 case "serial": return "Скопіювати серійний номер (" + SerialNumber + ")";
